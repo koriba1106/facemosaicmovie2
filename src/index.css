@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: 'Inter', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Touch-friendly accessible range sliders (48px hit area, zero scroll hijack) */
+input[type="range"].mosaic-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  touch-action: none;
+  cursor: pointer;
+  height: 44px;
+}
+
+input[type="range"].mosaic-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: rgb(148 163 184 / 0.35);
+}
+
+.dark input[type="range"].mosaic-slider::-webkit-slider-runnable-track {
+  background: rgb(51 65 85 / 0.9);
+}
+
+input[type="range"].mosaic-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+  margin-top: -9px;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+input[type="range"].mosaic-slider:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+  background: #2563eb;
+}
+
+input[type="range"].mosaic-slider::-moz-range-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: rgb(148 163 184 / 0.35);
+}
+
+input[type="range"].mosaic-slider::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "facemosaic-web",
+  "private": true,
+  "version": "1.0.0",
+  "description": "100% client-side AI auto-tracking head & face mosaic web app for videos up to 5 minutes",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/copy-ort-assets.mjs && node scripts/generate-integrity.mjs && tsc --noEmit && vite build",
+    "prepare:assets": "node scripts/copy-ort-assets.mjs && node scripts/generate-integrity.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "integrity": "node scripts/generate-integrity.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "mediabunny": "^1.24.0",
+    "onnxruntime-web": "^1.22.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.2"
+  }
+}
