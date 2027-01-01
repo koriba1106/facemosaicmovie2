@@ -351,10 +351,60 @@ function estimateTargetVideoBitrate(width: number, height: number, fps: number):
 }
 
 /**
+ * Probes whether a VideoEncoderConfig actually succeeds at runtime (configure + 1 frame + flush),
+ * catching Windows MediaFoundation / GPU driver quirks where isConfigSupported() returns true
+ * but encode()/flush() fails at runtime.
+ */
+async function probeVideoEncoderRuntime(config: VideoEncoderConfig): Promise<boolean> {
+  if (typeof VideoFrame === 'undefined') {
+    return true;
+  }
+  let enc: VideoEncoder | null = null;
+  let failed = false;
+  let outputCount = 0;
+  try {
+    enc = new VideoEncoder({
+      output: () => {
+        outputCount++;
+      },
+      error: () => {
+        failed = true;
+      },
+    });
+    enc.configure(config);
+    const frameBuf = new Uint8Array(config.width * config.height * 4);
+    const probeFrame = new VideoFrame(frameBuf, {
+      format: 'RGBA',
+      codedWidth: config.width,
+      codedHeight: config.height,
+      timestamp: 0,
+      duration: 33_333,
+    });
+    try {
+      enc.encode(probeFrame, { keyFrame: true });
+    } finally {
+      probeFrame.close();
+    }
+    await enc.flush();
+    return !failed && outputCount > 0;
+  } catch {
+    return false;
+  } finally {
+    if (enc) {
+      try {
+        enc.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+/**
  * Selects the best supported WebCodecs H.264 VideoEncoderConfig:
  * - Normalizes dimensions to even integers >= 16
- * - Orders profiles High -> Main -> Baseline at appropriate H.264 level
- * - Tries `hardwareAcceleration: 'prefer-hardware'` before `'no-preference'`
+ * - Orders profiles Main/High/Baseline at appropriate H.264 level (omitting quality B-frame reordering for stable MP4 muxing)
+ * - Verifies runtime encode+flush so broken HW drivers automatically degrade to prefer-software
  */
 export async function selectH264EncoderConfig(
   width: number,
@@ -386,18 +436,21 @@ export async function selectH264EncoderConfig(
     ]),
   );
 
-  const hwModes: readonly HardwareAcceleration[] = ['prefer-hardware', 'no-preference'];
+  const hwModes: readonly HardwareAcceleration[] = [
+    'prefer-hardware',
+    'no-preference',
+    'prefer-software',
+  ];
 
   for (const hardwareAcceleration of hwModes) {
     for (const codec of codecCandidates) {
+      // Avoid latencyMode: 'quality' to prevent MediaFoundation B-frame DTS/PTS reordering errors
       const candidate: VideoEncoderConfig = {
         codec,
         width: evenWidth,
         height: evenHeight,
         bitrate,
         framerate: safeFps,
-        bitrateMode: 'variable',
-        latencyMode: 'quality',
         hardwareAcceleration,
         avc: { format: 'avc' },
       };
@@ -405,7 +458,7 @@ export async function selectH264EncoderConfig(
       try {
         const support = await VideoEncoder.isConfigSupported(candidate);
         if (support.supported) {
-          return {
+          const resolved: VideoEncoderConfig = {
             ...candidate,
             ...(support.config ?? {}),
             width: evenWidth,
@@ -413,6 +466,9 @@ export async function selectH264EncoderConfig(
             codec: support.config?.codec ?? codec,
             avc: { format: 'avc' },
           };
+          if (await probeVideoEncoderRuntime(resolved)) {
+            return resolved;
+          }
         }
       } catch {
         // Try next candidate

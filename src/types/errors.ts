@@ -12,6 +12,7 @@ export type AppErrorCode =
   | 'ERR_OOM_PRESSURE'
   | 'ERR_STORAGE_QUOTA_EXCEEDED'
   | 'ERR_GPU_DEVICE_LOST'
+  | 'ERR_AI_INFERENCE_FAILED'
   | 'ERR_AUDIO_TRANSCODE_UNAVAILABLE'
   | 'ERR_EXPORT_ENCODE_FAILED'
   | 'ERR_EXPORT_METADATA_VERIFY_FAILED'
@@ -22,6 +23,8 @@ export type AppErrorCode =
 export interface SafeDiagnostics {
   appVersion: string;
   errorCode: AppErrorCode;
+  stage?: string;
+  errorHint?: string;
   pipelineTier: string;
   crossOriginIsolated: boolean;
   webCodecsSupported: boolean;
@@ -43,6 +46,7 @@ const USER_MESSAGES: Record<AppErrorCode, string> = {
   ERR_OOM_PRESSURE: 'メモリ不足を検知したため安全に中断しました。他のタブを閉じるか出力解像度を下げてください。',
   ERR_STORAGE_QUOTA_EXCEEDED: 'ブラウザ内の保存領域が不足しています。一時データを削除してから再試行してください。',
   ERR_GPU_DEVICE_LOST: 'GPU接続がリセットされました。互換モードへ自動で切り替えて継続します。',
+  ERR_AI_INFERENCE_FAILED: 'AI頭部検出の実行中にエラーが発生しました。再試行するか別の動画でお試しください。',
   ERR_AUDIO_TRANSCODE_UNAVAILABLE: 'このブラウザでは元の音声形式をMP4互換形式（AAC）へ変換できません。音声なしで続行するか中止を選択してください。',
   ERR_EXPORT_ENCODE_FAILED: 'MP4の書き出し中にエラーが発生しました。出力設定を下げて再試行してください。',
   ERR_EXPORT_METADATA_VERIFY_FAILED: '書き出したMP4のメタデータ除去検証に失敗したため、プライバシー保護のため保存を停止しました。',
@@ -65,12 +69,33 @@ export class AppError extends Error {
   }
 }
 
-export function getUserErrorMessage(err: unknown): { code: AppErrorCode; message: string } {
+/** Sanitizes an error into a safe, PII-free ASCII hint (no file paths, URLs, or user data). */
+export function extractSafeErrorHint(err: unknown): string | undefined {
+  const target = err instanceof AppError && err.cause ? err.cause : err;
+  if (!(target instanceof Error)) return undefined;
+  const raw = `${target.name}: ${target.message}`;
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/[A-Za-z]:\\[^\s]+/g, '[path]')
+    .replace(/\/[^\s]+\.[a-z0-9]{2,5}/gi, '[path]')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 120) : undefined;
+}
+
+export function getUserErrorMessage(err: unknown): {
+  code: AppErrorCode;
+  message: string;
+  hint?: string;
+} {
+  const hint = extractSafeErrorHint(err);
   if (err instanceof AppError) {
-    return { code: err.code, message: err.userMessage };
+    return { code: err.code, message: err.userMessage, hint };
   }
   return {
     code: 'ERR_EXPORT_ENCODE_FAILED',
     message: '処理中に予期しないエラーが発生しました。設定を見直すか再試行してください。',
+    hint,
   };
 }

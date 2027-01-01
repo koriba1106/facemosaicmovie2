@@ -62,6 +62,8 @@ import {
 interface ErrorBannerState {
   code: AppErrorCode;
   message: string;
+  stage?: string;
+  hint?: string;
 }
 
 const DEFAULT_PROGRESS: ProcessingProgress = {
@@ -319,31 +321,24 @@ export function App() {
         setLoadingStageText('高精細2シーンプレビューを生成中…');
         setLoadingProgressPct(88);
 
-        const [res1, res2] = await Promise.allSettled([
-          extractFrameAtTime(file, meta, rep1.timeSec, detector),
-          extractFrameAtTime(file, meta, rep2.timeSec, detector),
-        ]);
-
-        // If stale session or either extraction failed, immediately close any fulfilled ImageBitmap
-        if (
-          sceneChangeReqIdRef.current.session !== sessionReqId ||
-          res1.status === 'rejected' ||
-          res2.status === 'rejected'
-        ) {
-          if (res1.status === 'fulfilled') {
-            res1.value.imageBitmap.close();
-          }
-          if (res2.status === 'fulfilled') {
-            res2.value.imageBitmap.close();
-          }
-          if (sceneChangeReqIdRef.current.session !== sessionReqId) {
-            return;
-          }
-          throw res1.status === 'rejected' ? res1.reason : (res2 as PromiseRejectedResult).reason;
+        // Extract sequentially to guarantee zero concurrent ONNX session contention
+        const frame1 = await extractFrameAtTime(file, meta, rep1.timeSec, detector);
+        if (sceneChangeReqIdRef.current.session !== sessionReqId) {
+          frame1.imageBitmap.close();
+          return;
         }
-
-        const frame1 = res1.value;
-        const frame2 = res2.value;
+        let frame2: { imageBitmap: ImageBitmap; detections: ExtractedScene['detections'] };
+        try {
+          frame2 = await extractFrameAtTime(file, meta, rep2.timeSec, detector);
+        } catch (frame2Err) {
+          frame1.imageBitmap.close();
+          throw frame2Err;
+        }
+        if (sceneChangeReqIdRef.current.session !== sessionReqId) {
+          frame1.imageBitmap.close();
+          frame2.imageBitmap.close();
+          return;
+        }
 
         const nextScene1: ExtractedScene = {
           slot: 1,
@@ -376,7 +371,7 @@ export function App() {
       } catch (err) {
         if (sceneChangeReqIdRef.current.session !== sessionReqId) return;
         const mapped = getUserErrorMessage(err);
-        setErrorBanner(mapped);
+        setErrorBanner({ ...mapped, stage: 'EXTRACTING_SCENES' });
         setStep('IDLE');
       } finally {
         if (sceneChangeReqIdRef.current.session === sessionReqId) {
@@ -589,10 +584,9 @@ export function App() {
           return { ...scene, detections: dets };
         };
 
-        const [updated1, updated2] = await Promise.all([
-          detectBitmap(current1),
-          detectBitmap(current2),
-        ]);
+        const updated1 = await detectBitmap(current1);
+        if (sceneChangeReqIdRef.current.session !== sessionReqId) return;
+        const updated2 = await detectBitmap(current2);
         if (sceneChangeReqIdRef.current.session !== sessionReqId) return;
         setScene1(updated1);
         setScene2(updated2);
@@ -601,7 +595,7 @@ export function App() {
         }
       } catch (err) {
         if (sceneChangeReqIdRef.current.session === sessionReqId) {
-          setErrorBanner(getUserErrorMessage(err));
+          setErrorBanner({ ...getUserErrorMessage(err), stage: 'TUNING_REDETECT' });
         }
       } finally {
         setIsRedetectingSports(false);
@@ -758,6 +752,7 @@ export function App() {
         wakeLockActive: wakeLockActiveRef.current,
       });
       setStep('PROCESSING');
+      let latestPipelineStage: ProcessingProgress['stage'] = 'preparing';
 
       // 3. Acquire Screen Wake Lock if user kept it enabled
       if (wakeLockEnabled && wakeLockRef.current?.isSupported()) {
@@ -779,6 +774,7 @@ export function App() {
           signal: controller.signal,
           wakeLockActive: wakeLockActiveRef.current,
           onProgress: (p) => {
+            latestPipelineStage = p.stage;
             setProgress({
               ...p,
               wakeLockActive: wakeLockActiveRef.current,
@@ -847,7 +843,10 @@ export function App() {
           setStep('TUNING');
           setAudioFallbackOpen(true);
         } else {
-          setErrorBanner(getUserErrorMessage(err));
+          setErrorBanner({
+            ...getUserErrorMessage(err),
+            stage: `PROCESSING:${latestPipelineStage}`,
+          });
           setStep(scene1Ref.current && scene2Ref.current ? 'TUNING' : 'IDLE');
         }
       } finally {
@@ -946,6 +945,7 @@ export function App() {
       errorBanner.code,
       capabilities,
       activeInferenceTier ?? undefined,
+      { stage: errorBanner.stage, errorHint: errorBanner.hint },
     );
     try {
       await navigator.clipboard.writeText(JSON.stringify(diag, null, 2));

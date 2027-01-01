@@ -763,6 +763,17 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
   private inputBuffer: Float32Array | null = null;
   private verifiedModelBytes: Uint8Array | null = null;
   private isIsolated = false;
+  /** Strict async mutex: onnxruntime-web forbids concurrent session.run() calls on one session */
+  private inferenceQueue: Promise<unknown> = Promise.resolve();
+
+  private enqueueExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.inferenceQueue.then(task, task);
+    this.inferenceQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   constructor(spec?: Partial<Deimv2ModelSpec>) {
     this.spec = { ...DEFAULT_DEIMV2_MODEL_SPEC, ...spec };
@@ -920,7 +931,7 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
   }
 
   public async detect(frame: FrameInput, options?: DetectOptions): Promise<Detection[]> {
-    return this.detectWithAdaptiveTiling(frame, options);
+    return this.enqueueExclusive(() => this.detectWithAdaptiveTilingInternal(frame, options));
   }
 
   /**
@@ -928,6 +939,13 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
    * when `enableSportsTiling` is enabled or when small/distant heads are detected.
    */
   public async detectWithAdaptiveTiling(
+    frame: FrameInput,
+    options?: DetectOptions,
+  ): Promise<Detection[]> {
+    return this.enqueueExclusive(() => this.detectWithAdaptiveTilingInternal(frame, options));
+  }
+
+  private async detectWithAdaptiveTilingInternal(
     frame: FrameInput,
     options?: DetectOptions,
   ): Promise<Detection[]> {
@@ -1124,7 +1142,7 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
           this.inspectSessionInputs(this.session!);
           rawResults = await this.session!.run(feeds);
         } else {
-          throw runErr;
+          throw new AppError('ERR_AI_INFERENCE_FAILED', { cause: runErr });
         }
       }
 

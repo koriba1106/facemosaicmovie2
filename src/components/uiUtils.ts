@@ -87,10 +87,13 @@ export function buildSafeDiagnostics(
   errorCode: AppErrorCode,
   capabilities: CapabilityReport | null,
   activeInferenceTier?: ExecutionProviderTier,
+  extra?: { stage?: string; errorHint?: string },
 ): SafeDiagnostics {
   return {
     appVersion: APP_VERSION,
     errorCode,
+    ...(extra?.stage ? { stage: extra.stage } : {}),
+    ...(extra?.errorHint ? { errorHint: extra.errorHint } : {}),
     pipelineTier: activeInferenceTier ?? capabilities?.recommendedInferenceTier ?? 'unknown',
     crossOriginIsolated: capabilities?.crossOriginIsolated ?? false,
     webCodecsSupported: capabilities?.webCodecsVideoSupported ?? false,

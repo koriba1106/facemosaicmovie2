@@ -1192,12 +1192,19 @@ export async function runFullAutoMosaicPipeline(
         const rawPacket = EncodedPacket.fromEncodedChunk(chunk);
         const fallbackDurUs = durationByPtsUs.get(chunk.timestamp);
         durationByPtsUs.delete(chunk.timestamp);
-        const packet =
+        const safeTimestamp = Math.max(0, rawPacket.timestamp);
+        const safeDuration =
           rawPacket.duration > 0
+            ? rawPacket.duration
+            : fallbackDurUs && fallbackDurUs > 0
+              ? fallbackDurUs / 1e6
+              : defaultFrameDurSec;
+        const packet =
+          rawPacket.timestamp === safeTimestamp && rawPacket.duration === safeDuration
             ? rawPacket
             : rawPacket.clone({
-                duration:
-                  fallbackDurUs && fallbackDurUs > 0 ? fallbackDurUs / 1e6 : defaultFrameDurSec,
+                timestamp: safeTimestamp,
+                duration: safeDuration,
               });
 
         muxChain = muxChain
@@ -1435,15 +1442,32 @@ export async function runFullAutoMosaicPipeline(
       const audioSink = new EncodedPacketSink(audioPlan.track);
       const audioDecoderConfig = await audioPlan.track.getDecoderConfig().catch(() => null);
       let isFirstPacket = true;
+      let prevAudioTs = -1;
 
-      for await (const packet of audioSink.packets()) {
+      for await (const rawPacket of audioSink.packets()) {
         throwIfAborted(signal);
-        if (settings.trimToMaxDuration && packet.timestamp >= effectiveCapDurationSec) {
+        // Skip edit-list pre-roll audio packets completely before t=0 (common on iPhone/Android AAC)
+        if (rawPacket.timestamp + rawPacket.duration <= 0) {
+          continue;
+        }
+        if (settings.trimToMaxDuration && rawPacket.timestamp >= effectiveCapDurationSec) {
           break;
         }
-        if (packet.timestamp > MEDIA_LIMITS.MAX_DECODED_PTS_SEC) {
+        if (rawPacket.timestamp > MEDIA_LIMITS.MAX_DECODED_PTS_SEC) {
           break;
         }
+
+        const safeTs =
+          prevAudioTs < 0
+            ? Math.max(0, rawPacket.timestamp)
+            : Math.max(prevAudioTs + 0.000001, rawPacket.timestamp);
+        prevAudioTs = safeTs;
+        const safeDur = rawPacket.duration > 0 ? rawPacket.duration : 1024 / 48_000;
+        const packet =
+          rawPacket.timestamp === safeTs && rawPacket.duration === safeDur
+            ? rawPacket
+            : rawPacket.clone({ timestamp: safeTs, duration: safeDur });
+
         if (isFirstPacket && audioDecoderConfig) {
           await audioPacketSource.add(packet, { decoderConfig: audioDecoderConfig });
           isFirstPacket = false;
@@ -1460,6 +1484,9 @@ export async function runFullAutoMosaicPipeline(
       for await (const audioSample of audioSampleSink.samples(0, endBound)) {
         try {
           throwIfAborted(signal);
+          if (audioSample.timestamp + audioSample.duration <= 0) {
+            continue;
+          }
           if (audioSample.timestamp > MEDIA_LIMITS.MAX_DECODED_PTS_SEC) {
             break;
           }
