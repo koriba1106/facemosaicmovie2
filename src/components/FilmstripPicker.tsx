@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Dices, Loader2, Minus, Plus, X } from 'lucide-react';
+import { Loader2, Minus, Plus, RefreshCw, X } from 'lucide-react';
 import { MEDIA_LIMITS } from '../config/constants';
 import type { FilmstripSample } from '../types/domain';
 import { formatTimeSec } from './uiUtils';
@@ -52,41 +52,36 @@ export function FilmstripPicker({
 
   const panelContent = (
     <div className="flex flex-col gap-3">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center rounded-lg bg-blue-600/15 px-2 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300">
-            シーン{slot}
-          </span>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            確認したい場面を変更
+          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+            場面 {slot} の位置を変更
           </h3>
           {isExtracting && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400">
+            <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              抽出中…
+              読み込み中…
             </span>
           )}
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="シーン選択を閉じる"
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          aria-label="閉じる"
+          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
         >
-          <X className="h-5 w-5" aria-hidden="true" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* 16 Thumbnails Grid / Horizontal Strip */}
+      {/* 16 Thumbnails */}
       <div
         role="listbox"
-        aria-label={`シーン${slot}の候補フレーム一覧`}
+        aria-label={`場面${slot}の候補一覧`}
         className="grid grid-cols-4 gap-1.5 sm:grid-cols-8"
       >
         {samples.map((sample, idx) => {
           const isSelected = Math.abs(sample.timeSec - currentTimeSec) < 0.75;
-          const hasHeads = sample.headCount > 0;
           return (
             <button
               key={`${sample.timeSec}-${idx}`}
@@ -95,37 +90,31 @@ export function FilmstripPicker({
               aria-selected={isSelected}
               disabled={isExtracting}
               onClick={() => commitTime(sample.timeSec)}
-              className={`group relative overflow-hidden rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`overflow-hidden rounded-lg border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                 isSelected
-                  ? 'border-blue-500 ring-2 ring-blue-500/40'
-                  : 'border-slate-200 hover:border-blue-400 dark:border-slate-700 dark:hover:border-blue-500'
+                  ? 'border-blue-600 ring-2 ring-blue-600/30'
+                  : 'border-neutral-200 hover:border-neutral-400 dark:border-neutral-700 dark:hover:border-neutral-500'
               }`}
             >
-              <div className="aspect-video w-full bg-slate-900">
+              <div className="aspect-video w-full bg-neutral-900">
                 {sample.thumbnailUrl ? (
                   <img
                     src={sample.thumbnailUrl}
-                    alt={`${formatTimeSec(sample.timeSec)} のフレーム`}
+                    alt={`${formatTimeSec(sample.timeSec)} の場面`}
                     className="h-full w-full object-cover"
                     loading="lazy"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-400">
+                  <div className="flex h-full w-full items-center justify-center text-[10px] text-neutral-400">
                     {formatTimeSec(sample.timeSec)}
                   </div>
                 )}
               </div>
 
-              {/* Time & Head Count Overlay */}
-              <div className="flex items-center justify-between gap-1 bg-slate-950/85 px-1.5 py-0.5 text-[10px] text-white">
-                <span className="tabular-nums font-medium">{formatTimeSec(sample.timeSec)}</span>
-                {hasHeads ? (
-                  <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-400">
-                    <span aria-hidden="true">●</span>
-                    <span>{sample.headCount}名検出</span>
-                  </span>
-                ) : (
-                  <span className="text-slate-400">0名</span>
+              <div className="flex items-center justify-between gap-1 bg-neutral-900 px-1.5 py-0.5 text-[10px] text-neutral-200">
+                <span className="tabular-nums">{formatTimeSec(sample.timeSec)}</span>
+                {sample.headCount > 0 && (
+                  <span className="text-green-400">{sample.headCount}人</span>
                 )}
               </div>
             </button>
@@ -133,16 +122,16 @@ export function FilmstripPicker({
         })}
       </div>
 
-      {/* Fine 0.5s Time Slider + Quick Step Controls */}
-      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+      {/* Fine Time Slider */}
+      <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
         <div className="mb-1 flex items-center justify-between text-xs">
           <label
             htmlFor={`filmstrip-slider-${slot}`}
-            className="font-semibold text-slate-700 dark:text-slate-200"
+            className="font-medium text-neutral-700 dark:text-neutral-300"
           >
-            細かく位置を調整（0.5秒刻み）
+            再生位置（0.5秒単位）
           </label>
-          <span className="tabular-nums font-bold text-blue-600 dark:text-blue-400">
+          <span className="tabular-nums font-medium text-neutral-900 dark:text-neutral-100">
             {formatTimeSec(sliderTime, true)} / {formatTimeSec(maxDuration)}
           </span>
         </div>
@@ -177,7 +166,7 @@ export function FilmstripPicker({
               type="button"
               disabled={isExtracting || sliderTime <= 0}
               onClick={() => commitTime(sliderTime - 1)}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
               1秒
@@ -186,7 +175,7 @@ export function FilmstripPicker({
               type="button"
               disabled={isExtracting || sliderTime >= maxDuration}
               onClick={() => commitTime(sliderTime + 1)}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               1秒
@@ -197,10 +186,10 @@ export function FilmstripPicker({
             type="button"
             disabled={isExtracting}
             onClick={onAutoReselect}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/15 disabled:opacity-50 dark:text-indigo-300"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
           >
-            <Dices className="h-4 w-4" aria-hidden="true" />
-            自動で選び直す
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            別の場面を自動選択
           </button>
         </div>
       </div>
@@ -209,23 +198,21 @@ export function FilmstripPicker({
 
   return (
     <>
-      {/* Desktop inline expandable panel */}
-      <div className="hidden rounded-2xl border border-blue-500/30 bg-white p-3.5 shadow-md dark:bg-slate-900 lg:block">
+      <div className="hidden rounded-xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 lg:block">
         {panelContent}
       </div>
 
-      {/* Mobile clean modal bottom drawer */}
       <div
-        className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 lg:hidden"
         role="dialog"
         aria-modal="true"
-        aria-label={`シーン${slot}の場面変更`}
+        aria-label={`場面${slot}の変更`}
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+        <div className="max-h-[85dvh] w-full overflow-y-auto rounded-t-xl border-t border-neutral-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-700" aria-hidden="true" />
           {panelContent}
         </div>
       </div>

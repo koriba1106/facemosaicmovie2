@@ -269,7 +269,7 @@ export function App() {
     setIsDark(nextDark);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', nextDark ? '#0B0F17' : '#F8FAFC');
+      metaTheme.setAttribute('content', nextDark ? '#171717' : '#FFFFFF');
     }
   }, []);
 
@@ -292,14 +292,14 @@ export function App() {
 
       setErrorBanner(null);
       setStep('EXTRACTING_SCENES');
-      setLoadingStageText('AIモデル（SHA-256検証済み）を初期化中…');
+      setLoadingStageText('検出機能を準備しています…');
       setLoadingProgressPct(5);
 
       try {
         const detector = await ensureDetectorInitialized();
         if (sceneChangeReqIdRef.current.session !== sessionReqId) return;
 
-        setLoadingStageText('動画から代表2シーンを自動選定中…');
+        setLoadingStageText('確認用の2つの場面を選んでいます…');
         setLoadingProgressPct(12);
 
         const samples = await extractFilmstripSamples(file, meta, detector, 16, (pct) => {
@@ -318,7 +318,7 @@ export function App() {
         const effectiveDur = getEffectiveDurationSec(meta, trimToMaxDuration);
         const [rep1, rep2] = selectRepresentativeTwoScenes(samples, effectiveDur);
 
-        setLoadingStageText('高精細2シーンプレビューを生成中…');
+        setLoadingStageText('プレビュー画像を準備しています…');
         setLoadingProgressPct(88);
 
         // Extract sequentially to guarantee zero concurrent ONNX session contention
@@ -342,7 +342,7 @@ export function App() {
 
         const nextScene1: ExtractedScene = {
           slot: 1,
-          label: 'アップ・鮮明',
+          label: '拡大表示',
           timeSec: rep1.timeSec,
           width: frame1.imageBitmap.width,
           height: frame1.imageBitmap.height,
@@ -351,7 +351,7 @@ export function App() {
         };
         const nextScene2: ExtractedScene = {
           slot: 2,
-          label: '引き・別アングル',
+          label: '別アングル',
           timeSec: rep2.timeSec,
           width: frame2.imageBitmap.width,
           height: frame2.imageBitmap.height,
@@ -392,7 +392,7 @@ export function App() {
       setErrorBanner(null);
       setDiagnosticsCopied(false);
       setStep('VALIDATING');
-      setLoadingStageText('動画ファイルの安全検証・形式解析を実行中…');
+      setLoadingStageText('動画ファイルを確認しています…');
       setLoadingProgressPct(null);
 
       try {
@@ -493,7 +493,7 @@ export function App() {
 
         const nextScene: ExtractedScene = {
           slot,
-          label: slot === 1 ? 'アップ・鮮明' : '引き・別アングル',
+          label: slot === 1 ? '拡大表示' : '別アングル',
           timeSec,
           width: extracted.imageBitmap.width,
           height: extracted.imageBitmap.height,
@@ -965,7 +965,7 @@ export function App() {
   );
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-slate-50 text-slate-900 transition-colors dark:bg-[#0B0F17] dark:text-slate-100">
+    <div className="flex min-h-[100dvh] flex-col bg-[#F5F6F8] text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
       <HeaderBar
         step={step}
         capabilities={capabilities}
@@ -978,20 +978,20 @@ export function App() {
 
       {/* Global Sanitized Error Banner */}
       {errorBanner && (
-        <div className="mx-auto mt-3 w-full max-w-4xl px-3 sm:px-4">
+        <div className="mx-auto mt-3 w-full max-w-4xl px-4">
           <div
             role="alert"
-            className="flex flex-col gap-3 rounded-2xl border border-rose-500/40 bg-rose-50 p-3.5 text-xs shadow-xs dark:border-rose-500/35 dark:bg-rose-950/40 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs dark:border-red-900 dark:bg-red-950/40 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex items-start gap-2.5">
               <AlertCircle
-                className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400"
+                className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400"
                 aria-hidden="true"
               />
               <div>
-                <p className="font-bold text-rose-950 dark:text-rose-100">{errorBanner.message}</p>
-                <p className="mt-0.5 font-mono text-[11px] text-rose-700/90 dark:text-rose-300/80">
-                  エラーコード: {errorBanner.code}
+                <p className="font-semibold text-red-900 dark:text-red-100">{errorBanner.message}</p>
+                <p className="mt-0.5 font-mono text-[11px] text-red-700 dark:text-red-300">
+                  コード: {errorBanner.code}
                 </p>
               </div>
             </div>
@@ -999,25 +999,25 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleCopySafeDiagnostics()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-500/30 bg-white px-3 font-semibold text-rose-900 hover:bg-rose-50 dark:bg-slate-900 dark:text-rose-200"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 font-medium text-red-800 hover:bg-red-50 dark:border-red-800 dark:bg-neutral-900 dark:text-red-200"
               >
                 {diagnosticsCopied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-                    コピー済
+                    <Check className="h-3.5 w-3.5 text-green-600" aria-hidden="true" />
+                    コピーしました
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    安全な診断情報をコピー
+                    詳細コードをコピー
                   </>
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => setErrorBanner(null)}
-                aria-label="エラー表示を閉じる"
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-rose-700 hover:bg-rose-500/15 dark:text-rose-300"
+                aria-label="閉じる"
+                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-red-700 hover:bg-red-100 dark:text-red-300 dark:hover:bg-red-900/40"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -1129,7 +1129,7 @@ export function App() {
           aria-live="polite"
           className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 px-4 lg:bottom-6"
         >
-          <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 px-4 py-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+          <div className="rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white shadow-md dark:bg-neutral-100 dark:text-neutral-900">
             {toastMessage}
           </div>
         </div>

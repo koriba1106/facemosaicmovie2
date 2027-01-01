@@ -11,8 +11,8 @@ function injectProductionCsp(): Plugin {
     apply: 'build',
     transformIndexHtml(html) {
       return html.replace(
-        '<meta name="theme-color" content="#0B0F17" />',
-        `<meta name="theme-color" content="#0B0F17" />\n    <meta http-equiv="Content-Security-Policy" content="${PROD_CSP_CONTENT}" />`,
+        /(<meta name="theme-color"[^>]*\/>)/,
+        `$1\n    <meta http-equiv="Content-Security-Policy" content="${PROD_CSP_CONTENT}" />`,
       );
     },
   };

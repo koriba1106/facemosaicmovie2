@@ -2,24 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
   Loader2,
-  Play,
   PlusSquare,
   RotateCcw,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
   X,
-  Zap,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -63,7 +56,10 @@ export interface DualSceneTunerProps {
   onChangeSceneTime: (slot: 1 | 2, timeSec: number) => void;
   onAutoReselectScene: (slot: 1 | 2) => void;
   onSwitchToSportsMode: () => void;
-  onReanalyzeScenes: (sensitivity: MosaicSettings['sensitivity'], enableSportsTiling: boolean) => void;
+  onReanalyzeScenes: (
+    sensitivity: MosaicSettings['sensitivity'],
+    enableSportsTiling: boolean,
+  ) => void;
   onStartProcessing: () => void;
   onBackToUpload: () => void;
 }
@@ -79,8 +75,8 @@ interface PresetDef {
 const QUICK_PRESETS: readonly PresetDef[] = [
   {
     id: 'recommended',
-    label: 'しっかり隠す (推奨)',
-    sub: '範囲135%・粗さLv.7',
+    label: '強め（推奨）',
+    sub: '範囲 135%・粗さ 7',
     apply: (prev) => ({
       ...prev,
       scalePct: 135,
@@ -100,7 +96,7 @@ const QUICK_PRESETS: readonly PresetDef[] = [
   {
     id: 'standard',
     label: '標準',
-    sub: '範囲120%・粗さLv.5',
+    sub: '範囲 120%・粗さ 5',
     apply: (prev) => ({
       ...prev,
       scalePct: 120,
@@ -119,8 +115,8 @@ const QUICK_PRESETS: readonly PresetDef[] = [
   },
   {
     id: 'sports',
-    label: 'スポーツ・速い動き向け',
-    sub: '高感度・遠距離タイリングON',
+    label: '動きが速い動画',
+    sub: '高感度・遠くの人も検出',
     apply: (prev) => ({
       ...prev,
       scalePct: 150,
@@ -137,8 +133,8 @@ const QUICK_PRESETS: readonly PresetDef[] = [
   },
   {
     id: 'solid',
-    label: '完全塗りつぶし (最大匿名)',
-    sub: '復元不能な単色マスク',
+    label: '塗りつぶし',
+    sub: '単色で完全に隠す',
     apply: (prev) => ({
       ...prev,
       scalePct: 145,
@@ -183,7 +179,7 @@ function ScenePreviewCard({
   const [draftBox, setDraftBox] = useState<NormalizedBox | null>(null);
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Instant 60fps preview rendering via WebGL2 / Canvas2D renderer
+  // 60fps preview rendering via WebGL2 / Canvas2D renderer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -223,7 +219,7 @@ function ScenePreviewCard({
 
   const effectiveTileSummary = useMemo(() => {
     if (settings.style === 'solid_mask') {
-      return '完全塗りつぶし';
+      return '塗りつぶし';
     }
     const widths: number[] = [];
     for (const d of scene.detections) {
@@ -257,7 +253,9 @@ function ScenePreviewCard({
     settings.style,
   ]);
 
-  const getNormalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } => {
+  const getNormalizedPoint = (
+    e: React.PointerEvent<HTMLCanvasElement>,
+  ): { x: number; y: number } => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
@@ -314,15 +312,12 @@ function ScenePreviewCard({
   };
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-      {/* Header Pill + Change Button */}
-      <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 px-2.5 py-1.5 dark:border-slate-800/90 sm:px-3">
+    <article className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      {/* Scene Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
-            シーン{scene.slot}: {scene.label}
-          </span>
-          <span className="tabular-nums shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            {formatTimeSec(scene.timeSec)}
+          <span className="tabular-nums truncate text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+            場面 {scene.slot}（{formatTimeSec(scene.timeSec)}）
           </span>
         </div>
 
@@ -330,10 +325,10 @@ function ScenePreviewCard({
           type="button"
           onClick={onOpenPicker}
           aria-expanded={isPickerOpen}
-          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900 ${
             isPickerOpen
-              ? 'border-blue-500 bg-blue-600 text-white'
-              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+              : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
           }`}
         >
           <span>変更</span>
@@ -343,10 +338,10 @@ function ScenePreviewCard({
 
       {/* Preview Canvas Frame */}
       <div
-        className={`relative flex items-center justify-center overflow-hidden bg-slate-950 ${
+        className={`relative flex items-center justify-center overflow-hidden bg-neutral-950 ${
           isPortraitVideo
-            ? 'h-[230px] sm:h-[310px] lg:h-[380px] xl:h-[420px]'
-            : 'aspect-video lg:h-[270px] xl:h-[310px]'
+            ? 'h-[230px] sm:h-[310px] lg:h-[370px] xl:h-[410px]'
+            : 'aspect-video lg:h-[260px] xl:h-[300px]'
         }`}
       >
         <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
@@ -367,7 +362,7 @@ function ScenePreviewCard({
             className={`block max-h-full max-w-full object-contain ${
               isDrawMode ? 'cursor-crosshair touch-none' : 'cursor-zoom-in touch-manipulation'
             }`}
-            aria-label={`シーン${scene.slot}のモザイクプレビュー（${formatTimeSec(scene.timeSec)}）`}
+            aria-label={`場面${scene.slot}のモザイクプレビュー（${formatTimeSec(scene.timeSec)}）`}
           />
 
           {/* Draft manual box overlay aligned 1:1 to canvas rect (strict CSP safe SVG) */}
@@ -383,8 +378,8 @@ function ScenePreviewCard({
                 y={draftBox.y1 * 100}
                 width={Math.max(0.5, (draftBox.x2 - draftBox.x1) * 100)}
                 height={Math.max(0.5, (draftBox.y2 - draftBox.y1) * 100)}
-                fill="rgba(168, 85, 247, 0.22)"
-                stroke="#c084fc"
+                fill="rgba(37, 99, 235, 0.2)"
+                stroke="#60a5fa"
                 strokeWidth="0.9"
                 strokeDasharray="2.5 1.8"
                 vectorEffect="non-scaling-stroke"
@@ -395,15 +390,15 @@ function ScenePreviewCard({
 
         {/* Peek Mode Badge */}
         {isPeeking && (
-          <div className="pointer-events-none absolute left-2 top-2 rounded-lg bg-slate-950/85 px-2 py-1 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/40">
-            元画像＋AI検出枠を表示中
+          <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-neutral-900 px-2 py-1 text-[11px] font-medium text-white">
+            元画像と検出枠を表示中
           </div>
         )}
 
         {/* Draw Mode Guidance Badge */}
         {isDrawMode && (
-          <div className="pointer-events-none absolute left-2 top-2 rounded-lg bg-purple-700/90 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm">
-            隠したい範囲をドラッグで囲ってください
+          <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white">
+            隠したい場所をドラッグで囲ってください
           </div>
         )}
 
@@ -412,27 +407,27 @@ function ScenePreviewCard({
           <button
             type="button"
             onClick={onOpenZoom}
-            aria-label={`シーン${scene.slot}を拡大表示`}
-            className="absolute right-2 top-2 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-950/70 text-white backdrop-blur-xs transition hover:bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-            title="拡大ルーペで確認"
+            aria-label={`場面${scene.slot}を拡大表示`}
+            className="absolute right-2 top-2 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-neutral-900/80 text-white transition hover:bg-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            title="拡大して確認"
           >
             <ZoomIn className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
 
-        {/* Updating spinner overlay */}
+        {/* Updating Spinner Overlay */}
         {isUpdating && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs">
-            <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white">
+          <div className="absolute inset-0 flex items-center justify-center bg-neutral-950/70">
+            <div className="flex items-center gap-2 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white">
               <Loader2 className="h-4 w-4 animate-spin text-blue-400" aria-hidden="true" />
-              シーン抽出中…
+              読み込み中…
             </div>
           </div>
         )}
       </div>
 
-      {/* Action Buttons: Press-and-Hold Peek + Manual Box Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 bg-slate-50/70 px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950/50">
+      {/* Action Buttons: Press-and-Hold Original Peek + Manual Box Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-neutral-200 bg-neutral-50 px-2 py-1.5 dark:border-neutral-800 dark:bg-neutral-950">
         <button
           type="button"
           onPointerDown={(e) => {
@@ -456,49 +451,50 @@ function ScenePreviewCard({
           }}
           onBlur={() => setIsPeeking(false)}
           aria-pressed={isPeeking}
-          className={`inline-flex min-h-[44px] flex-1 touch-none select-none items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          title="長押ししている間、元画像と検出枠を表示します"
+          className={`inline-flex min-h-[44px] flex-1 touch-none select-none items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-950 ${
             isPeeking
-              ? 'border-amber-500 bg-amber-500/20 text-amber-900 dark:text-amber-200'
-              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+              : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
           }`}
         >
           <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">長押しで元画像</span>
+          <span className="truncate">元画像を見る</span>
         </button>
 
         <button
           type="button"
           onClick={() => setIsDrawMode((prev) => !prev)}
           aria-pressed={isDrawMode}
-          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-950 ${
             isDrawMode
-              ? 'border-purple-500 bg-purple-600 text-white'
-              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+              : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
           }`}
         >
           <PlusSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{isDrawMode ? '枠追加を終了' : '+ 手動枠を追加'}</span>
+          <span>{isDrawMode ? '追加を終了' : '枠を追加'}</span>
         </button>
       </div>
 
       {/* Footer Metadata Line */}
-      <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800/80 dark:text-slate-400">
-        <span className="tabular-nums font-medium">
+      <div className="flex items-center justify-between gap-2 border-t border-neutral-200 px-3 py-1.5 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
+        <span className="tabular-nums">
           検出:{' '}
           <strong
             className={
               detectedCount > 0
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : 'text-amber-600 dark:text-amber-400'
+                ? 'font-semibold text-neutral-900 dark:text-neutral-100'
+                : 'font-semibold text-amber-700 dark:text-amber-400'
             }
           >
             {detectedCount}名
           </strong>{' '}
-          • {effectiveTileSummary}
+          / {effectiveTileSummary}
         </span>
         {activeOverridesForScene.length > 0 && (
-          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-300">
-            手動+{activeOverridesForScene.length}
+          <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+            手動枠 {activeOverridesForScene.length}
           </span>
         )}
       </div>
@@ -549,34 +545,31 @@ function ZoomLoupeModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`シーン${scene.slot} 拡大確認`}
+      aria-label={`場面${scene.slot} 拡大確認`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950/90 p-3 sm:p-6"
     >
       <div className="flex w-full max-w-4xl items-center justify-between gap-2 pb-3 text-white">
-        <div className="text-sm font-bold">
-          シーン{scene.slot}: {scene.label} ({formatTimeSec(scene.timeSec)}) — 拡大ルーペ
+        <div className="tabular-nums text-sm font-semibold">
+          場面 {scene.slot}（{formatTimeSec(scene.timeSec)}）
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="拡大を閉じる"
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-neutral-800 text-white hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="relative flex max-h-[75dvh] w-full max-w-4xl items-center justify-center overflow-hidden rounded-2xl bg-black">
-        <canvas
-          ref={canvasRef}
-          className="max-h-[75dvh] max-w-full object-contain"
-        />
+      <div className="relative flex max-h-[75dvh] w-full max-w-4xl items-center justify-center overflow-hidden rounded-xl bg-black">
+        <canvas ref={canvasRef} className="max-h-[75dvh] max-w-full object-contain" />
         {isPeeking && (
-          <span className="pointer-events-none absolute left-3 top-3 rounded-lg bg-slate-950/85 px-2.5 py-1 text-xs font-bold text-amber-300">
-            元画像＋検出枠を表示中
+          <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white">
+            元画像と検出枠を表示中
           </span>
         )}
       </div>
@@ -603,15 +596,15 @@ function ZoomLoupeModal({
               setIsPeeking(false);
             }
           }}
-          className="inline-flex min-h-[48px] touch-none select-none items-center gap-2 rounded-xl bg-white/15 px-5 text-sm font-semibold text-white hover:bg-white/25"
+          className="inline-flex min-h-[48px] touch-none select-none items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-5 text-sm font-medium text-white hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <Eye className="h-4 w-4" aria-hidden="true" />
-          長押しで元画像を確認
+          長押しで元画像を見る
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="min-h-[48px] rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700"
+          className="min-h-[48px] rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           閉じる
         </button>
@@ -678,19 +671,23 @@ export function DualSceneTuner({
   );
 
   const outputDims = useMemo(
-    () => computeOutputDimensions(meta.displayWidth, meta.displayHeight, settings.outputResolutionCap),
+    () =>
+      computeOutputDimensions(
+        meta.displayWidth,
+        meta.displayHeight,
+        settings.outputResolutionCap,
+      ),
     [meta.displayWidth, meta.displayHeight, settings.outputResolutionCap],
   );
 
   const activeTier = activeInferenceTier ?? capabilities?.recommendedInferenceTier ?? 'wasm-st';
-  const speedSummary =
-    hasPass1Cache
-      ? '⚡ AI解析キャッシュ再利用（超高速書き出し）'
-      : activeTier === 'webgpu'
-        ? `⚡ WebGPU高速処理 • 出力 ${outputDims.width}×${outputDims.height}`
-        : capabilities?.webCodecsVideoSupported
-          ? `⚡ GPU描画・HWエンコード • 出力 ${outputDims.width}×${outputDims.height}`
-          : `⚙️ 互換モード処理 • 出力 ${outputDims.width}×${outputDims.height}`;
+  const processingSubNote = hasPass1Cache
+    ? `検出結果を再利用して書き出し・出力 ${outputDims.width}×${outputDims.height}`
+    : activeTier === 'webgpu' || capabilities?.webCodecsVideoSupported
+      ? `端末内GPU処理・出力 ${outputDims.width}×${outputDims.height}`
+      : `端末内処理・出力 ${outputDims.width}×${outputDims.height}`;
+
+  const ctaLabel = hasPass1Cache ? 'この設定で再書き出し' : 'モザイク処理を開始';
 
   const blocksAcrossHead = coarsenessToBlocksAcrossHead(settings.coarseness);
 
@@ -698,35 +695,38 @@ export function DualSceneTuner({
   const activeZoomScene = zoomSceneSlot === 1 ? scene1 : zoomSceneSlot === 2 ? scene2 : null;
 
   return (
-    <section className="mx-auto w-full max-w-[1400px] px-3 py-3 pb-24 sm:px-4 lg:pb-4">
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
+    <section className="mx-auto w-full max-w-[1360px] px-3 py-3 pb-24 sm:px-5 lg:pb-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         {/* LEFT COLUMN: Dual-Scene Previews + Filmstrip Picker + Manual Overrides */}
         <div className="flex min-w-0 flex-col gap-3">
           {/* Compact Video Meta Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
                 onClick={onBackToUpload}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 font-medium text-neutral-800 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 別の動画
               </button>
-              <span className="truncate font-bold text-slate-900 dark:text-white" title={meta.fileName}>
+              <span
+                className="truncate font-semibold text-neutral-900 dark:text-neutral-100"
+                title={meta.fileName}
+              >
                 {meta.fileName}
               </span>
             </div>
-            <div className="tabular-nums flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <div className="tabular-nums flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
               <span>
                 {meta.displayWidth}×{meta.displayHeight}
               </span>
-              <span>•</span>
+              <span>/</span>
               <span>
                 {formatTimeSec(effectiveDurationSec)}
-                {settings.trimToMaxDuration && meta.durationSec > 300 ? ' (先頭5分)' : ''}
+                {settings.trimToMaxDuration && meta.durationSec > 300 ? '（先頭5分）' : ''}
               </span>
-              <span>•</span>
+              <span>/</span>
               <span>{Math.round(meta.fpsEstimate)}fps</span>
             </div>
           </div>
@@ -735,19 +735,19 @@ export function DualSceneTuner({
           {totalDetectedHeads === 0 && (
             <div
               role="alert"
-              className="flex flex-col gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-50/95 p-3.5 text-xs dark:border-amber-500/35 dark:bg-amber-950/35 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs dark:border-amber-900 dark:bg-amber-950/60 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="flex items-start gap-2">
                 <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400"
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="font-bold text-amber-950 dark:text-amber-200">
-                    プレビューの2シーンで頭部・顔が検出されませんでした
+                  <p className="font-semibold text-amber-900 dark:text-amber-200">
+                    プレビューの2場面で人物が検出されませんでした
                   </p>
-                  <p className="mt-0.5 text-amber-800/90 dark:text-amber-300/90">
-                    人物が小さく映っている・動きが速い場合は「スポーツ・高感度モード」をお試しいただくか、人が映る場面へ変更してください。
+                  <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+                    小さく映っている場合や動きが速い場合は「高感度で再検出」を試すか、人が映る場面へ変更してください。
                   </p>
                 </div>
               </div>
@@ -756,21 +756,19 @@ export function DualSceneTuner({
                   type="button"
                   disabled={isRedetectingSports}
                   onClick={onSwitchToSportsMode}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-600 px-3 font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-blue-600 px-3 font-medium text-white hover:bg-blue-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 >
-                  {isRedetectingSports ? (
+                  {isRedetectingSports && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  スポーツ・高感度モードに切替
+                  高感度で再検出
                 </button>
                 <button
                   type="button"
                   onClick={() => setOpenPickerSlot(1)}
-                  className="min-h-[44px] rounded-xl border border-amber-600/35 bg-white px-3 font-semibold text-amber-900 hover:bg-amber-50 dark:border-amber-400/30 dark:bg-slate-900 dark:text-amber-200"
+                  className="min-h-[44px] rounded-lg border border-neutral-300 bg-white px-3 font-medium text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
                 >
-                  別のシーンを選ぶ
+                  別の場面を選ぶ
                 </button>
               </div>
             </div>
@@ -826,11 +824,13 @@ export function DualSceneTuner({
 
           {/* Added Manual Overrides Chip List */}
           {manualOverrides.length > 0 && (
-            <div className="rounded-2xl border border-purple-500/30 bg-purple-50/70 p-3 dark:border-purple-500/25 dark:bg-purple-950/25">
-              <div className="mb-2 flex items-center justify-between text-xs font-bold text-purple-900 dark:text-purple-200">
-                <span>手動追加モザイク枠（{manualOverrides.length}件）</span>
-                <span className="text-[11px] font-normal text-purple-700 dark:text-purple-300">
-                  範囲を「前後3秒」または「動画全体」から選べます
+            <div className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs">
+                <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                  手動で追加した枠（{manualOverrides.length}件）
+                </span>
+                <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  適用範囲を「前後3秒」または「動画全体」から選べます
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -840,12 +840,12 @@ export function DualSceneTuner({
                   return (
                     <div
                       key={ov.id}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/30 bg-white px-2.5 py-1 text-xs dark:bg-slate-900"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-950"
                     >
-                      <span className="font-semibold text-purple-700 dark:text-purple-300">
-                        枠#{idx + 1}
+                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                        枠 {idx + 1}
                       </span>
-                      <span className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="tabular-nums text-[11px] text-neutral-500 dark:text-neutral-400">
                         {isFull
                           ? '動画全体'
                           : `${formatTimeSec(ov.startSec)}〜${formatTimeSec(ov.endSec)}`}
@@ -853,7 +853,7 @@ export function DualSceneTuner({
                       <button
                         type="button"
                         onClick={() => onToggleOverrideScope(ov.id, !isFull)}
-                        className="rounded-md bg-purple-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-purple-700 hover:bg-purple-500/20 dark:text-purple-300"
+                        className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
                       >
                         {isFull ? '前後3秒に戻す' : '動画全体に適用'}
                       </button>
@@ -861,7 +861,7 @@ export function DualSceneTuner({
                         type="button"
                         onClick={() => onRemoveManualOverride(ov.id)}
                         aria-label={`手動枠${idx + 1}を削除`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/10 hover:text-rose-600"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -874,14 +874,12 @@ export function DualSceneTuner({
         </div>
 
         {/* RIGHT COLUMN (Desktop Zero-Scroll Control Dock) / BOTTOM CONTROLS (Mobile) */}
-        <aside className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-[64px]">
-          {/* 1. Quick 1-Tap Presets */}
+        <aside className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-3.5 dark:border-neutral-800 dark:bg-neutral-900 lg:sticky lg:top-[64px]">
+          {/* 1. Quick Presets */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                ワンタップ・プリセット
-              </h2>
-            </div>
+            <h2 className="mb-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              プリセット
+            </h2>
             <div className="grid grid-cols-2 gap-1.5">
               {QUICK_PRESETS.map((preset) => {
                 const active = preset.isMatch(settings);
@@ -901,14 +899,20 @@ export function DualSceneTuner({
                       }
                     }}
                     aria-pressed={active}
-                    className={`flex min-h-[44px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    className={`flex min-h-[44px] flex-col items-start justify-center rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900 ${
                       active
-                        ? 'border-blue-500 bg-blue-600/10 text-blue-700 ring-1 ring-blue-500/30 dark:text-blue-300'
-                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                        ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                        : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                     }`}
                   >
-                    <span className="text-xs font-bold leading-tight">{preset.label}</span>
-                    <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <span className="text-xs font-semibold leading-tight">{preset.label}</span>
+                    <span
+                      className={`mt-0.5 text-[10px] ${
+                        active
+                          ? 'text-blue-700/80 dark:text-blue-300'
+                          : 'text-neutral-500 dark:text-neutral-400'
+                      }`}
+                    >
                       {preset.sub}
                     </span>
                   </button>
@@ -918,14 +922,17 @@ export function DualSceneTuner({
           </div>
 
           {/* 2. Two Tactile Sliders */}
-          <div className="space-y-2.5 rounded-xl border border-slate-100 bg-slate-50/80 p-3 dark:border-slate-800/80 dark:bg-slate-950/50">
+          <div className="space-y-2.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
             {/* Scale Slider */}
             <div>
               <div className="flex items-center justify-between text-xs">
-                <label htmlFor="slider-scale" className="font-bold text-slate-800 dark:text-slate-100">
-                  モザイクの大きさ（範囲）
+                <label
+                  htmlFor="slider-scale"
+                  className="font-semibold text-neutral-800 dark:text-neutral-100"
+                >
+                  モザイクの大きさ
                 </label>
-                <span className="tabular-nums rounded-md bg-blue-600/10 px-2 py-0.5 font-bold text-blue-700 dark:text-blue-300">
+                <span className="tabular-nums font-semibold text-neutral-900 dark:text-neutral-100">
                   {settings.scalePct}%
                 </span>
               </div>
@@ -938,7 +945,7 @@ export function DualSceneTuner({
                 value={settings.scalePct}
                 aria-valuetext={`${settings.scalePct}%（${
                   settings.scalePct >= 135
-                    ? '広め・安心'
+                    ? '広め・推奨'
                     : settings.scalePct >= 115
                       ? '標準'
                       : '狭め'
@@ -949,10 +956,10 @@ export function DualSceneTuner({
                 }}
                 className="mosaic-slider w-full"
               />
-              <div className="flex justify-between text-[10px] text-slate-400">
-                <span>85% (タイト)</span>
-                <span>135% (推奨)</span>
-                <span>200% (広範囲)</span>
+              <div className="flex justify-between text-[10px] text-neutral-500 dark:text-neutral-400">
+                <span>85%</span>
+                <span>135%（推奨）</span>
+                <span>200%</span>
               </div>
             </div>
 
@@ -961,12 +968,12 @@ export function DualSceneTuner({
               <div className="flex items-center justify-between text-xs">
                 <label
                   htmlFor="slider-coarseness"
-                  className="font-bold text-slate-800 dark:text-slate-100"
+                  className="font-semibold text-neutral-800 dark:text-neutral-100"
                 >
-                  モザイクの粗さ（タイル）
+                  モザイクの粗さ
                 </label>
-                <span className="tabular-nums rounded-md bg-blue-600/10 px-2 py-0.5 font-bold text-blue-700 dark:text-blue-300">
-                  {settings.style === 'solid_mask' ? '塗りつぶし中' : `Lv.${settings.coarseness}`}
+                <span className="tabular-nums font-semibold text-neutral-900 dark:text-neutral-100">
+                  {settings.style === 'solid_mask' ? '塗りつぶし中' : `${settings.coarseness}`}
                 </span>
               </div>
               <input
@@ -978,8 +985,8 @@ export function DualSceneTuner({
                 value={settings.coarseness}
                 aria-valuetext={
                   settings.style === 'solid_mask'
-                    ? '完全塗りつぶしモード中（スライダー操作でモザイクに切替）'
-                    : `レベル${settings.coarseness}（頭部横幅あたり約${blocksAcrossHead.toFixed(1)}ブロック）`
+                    ? '塗りつぶし中（スライダーを動かすとモザイクに戻ります）'
+                    : `粗さ ${settings.coarseness}（頭部の横幅あたり約${blocksAcrossHead.toFixed(1)}マス）`
                 }
                 onChange={(e) => {
                   const val = Number(e.target.value);
@@ -991,10 +998,10 @@ export function DualSceneTuner({
                 }}
                 className="mosaic-slider w-full"
               />
-              <div className="flex justify-between text-[10px] text-slate-400">
-                <span>Lv.1 (細かめ)</span>
-                <span>Lv.7 (推奨)</span>
-                <span>Lv.10 (極粗)</span>
+              <div className="flex justify-between text-[10px] text-neutral-500 dark:text-neutral-400">
+                <span>1（細かい）</span>
+                <span>7（推奨）</span>
+                <span>10（粗い）</span>
               </div>
             </div>
           </div>
@@ -1003,33 +1010,22 @@ export function DualSceneTuner({
           <div
             role="status"
             aria-live="polite"
-            className={`rounded-xl border p-2.5 text-xs ${
+            className={`rounded-lg border p-2.5 text-xs ${
               privacy.level === 'high'
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/60 dark:text-green-200'
                 : privacy.level === 'standard'
-                  ? 'border-sky-500/35 bg-sky-500/10 text-sky-900 dark:text-sky-200'
-                  : 'border-amber-500/45 bg-amber-500/15 text-amber-950 dark:text-amber-200'
+                  ? 'border-neutral-200 bg-neutral-50 text-neutral-800 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200'
+                  : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-bold">
-                {privacy.level === 'high' ? (
-                  <>
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    <span>🛡️ 匿名性: 高い（推奨）</span>
-                  </>
-                ) : privacy.level === 'standard' ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                    <span>✅ 匿名性: 標準</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                    <span>⚠️ 匿名性: 低い（注意）</span>
-                  </>
-                )}
-              </div>
+              <span className="font-semibold">
+                {privacy.level === 'high'
+                  ? 'モザイク強度: 十分（推奨）'
+                  : privacy.level === 'standard'
+                    ? 'モザイク強度: 標準'
+                    : 'モザイク強度: 弱め（特定される可能性あり）'}
+              </span>
 
               {privacy.level === 'low' && (
                 <button
@@ -1042,46 +1038,46 @@ export function DualSceneTuner({
                       sizingMode: 'adaptive',
                     }))
                   }
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-2.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-neutral-900 dark:text-amber-200 dark:hover:bg-neutral-800"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   推奨に戻す
                 </button>
               )}
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed opacity-90">{privacy.reason}</p>
+            <p className="mt-1 text-[11px] leading-relaxed">{privacy.reason}</p>
           </div>
 
-          {/* 4. Prominent Audio Privacy Toggle (ALWAYS visible in Step 2!) */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100">
+          {/* 4. Prominent Audio Privacy Toggle */}
+          <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-neutral-800 dark:text-neutral-100">
               <span className="inline-flex items-center gap-1.5">
                 {settings.keepAudio ? (
-                  <Volume2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+                  <Volume2 className="h-3.5 w-3.5 text-neutral-600 dark:text-neutral-400" aria-hidden="true" />
                 ) : (
-                  <VolumeX className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+                  <VolumeX className="h-3.5 w-3.5 text-neutral-600 dark:text-neutral-400" aria-hidden="true" />
                 )}
-                音声のプライバシー設定
+                音声の設定
               </span>
               {!meta.hasAudio && (
-                <span className="text-[10px] font-normal text-slate-500">元動画は音声なし</span>
+                <span className="text-[10px] font-normal text-neutral-500">元動画は音声なし</span>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="音声の保持または削除">
+            <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="音声の設定">
               <button
                 type="button"
                 role="radio"
                 aria-checked={settings.keepAudio}
                 disabled={!meta.hasAudio}
                 onClick={() => onChangeSettings((prev) => ({ ...prev, keepAudio: true }))}
-                className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                className={`min-h-[44px] rounded-lg border px-2 text-xs font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   settings.keepAudio
-                    ? 'border-blue-500 bg-blue-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                    : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                 }`}
               >
-                音声を保持する
+                音声を残す
               </button>
               <button
                 type="button"
@@ -1089,82 +1085,83 @@ export function DualSceneTuner({
                 aria-checked={!settings.keepAudio}
                 disabled={!meta.hasAudio}
                 onClick={() => onChangeSettings((prev) => ({ ...prev, keepAudio: false }))}
-                className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                className={`min-h-[44px] rounded-lg border px-2 text-xs font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   !settings.keepAudio
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                    : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                 }`}
               >
-                音声を削除（完全匿名）
+                音声を消す
               </button>
             </div>
 
             {meta.hasAudio && settings.keepAudio && (
-              <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug font-medium text-amber-800 dark:text-amber-300">
-                ※ 元音声はそのまま残ります（声や会話から個人が特定される可能性があります）
+              <p className="mt-2 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+                音声を残すと、声や会話から特定される場合があります。
               </p>
             )}
             {meta.hasAudio && !settings.keepAudio && (
-              <p className="mt-1.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-                ✓ 出力MP4から音声トラックを完全に除去します。
+              <p className="mt-1.5 text-[11px] text-neutral-600 dark:text-neutral-400">
+                書き出すMP4から音声を削除します。
               </p>
             )}
           </div>
 
           {/* 5. Collapsible 詳細設定 Drawer */}
-          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800">
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-800">
             <button
               type="button"
               onClick={() => setAdvancedOpen((prev) => !prev)}
               aria-expanded={advancedOpen}
-              className="flex min-h-[44px] w-full items-center justify-between px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/60"
+              className="flex min-h-[44px] w-full items-center justify-between px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                詳細設定（スポーツ・解像度・方式）
+                <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-500" aria-hidden="true" />
+                詳細設定
               </span>
               {advancedOpen ? (
-                <ChevronUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                <ChevronUp className="h-4 w-4 text-neutral-400" aria-hidden="true" />
               ) : (
-                <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                <ChevronDown className="h-4 w-4 text-neutral-400" aria-hidden="true" />
               )}
             </button>
 
             {advancedOpen && (
-              <div className="space-y-3 border-t border-slate-200/80 p-3 text-xs dark:border-slate-800">
+              <div className="space-y-3 border-t border-neutral-200 p-3 text-xs dark:border-neutral-800">
                 {/* Sports tiling */}
                 <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-slate-800 dark:text-slate-100">
-                      スポーツ・遠距離タイリング
+                    <div className="font-medium text-neutral-800 dark:text-neutral-100">
+                      遠くの人物も細かく検出
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      小さく映る頭部を2×2分割で高精度検出
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      画面を分割して小さく映る人物を拾います
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={settings.enableSportsTiling}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const checked = e.target.checked;
                       onChangeSettings((prev) => ({
                         ...prev,
-                        enableSportsTiling: e.target.checked,
-                      }))
-                    }
-                    className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        enableSportsTiling: checked,
+                      }));
+                    }}
+                    className="h-5 w-5 rounded border-neutral-300 text-blue-600 focus:ring-blue-600"
                   />
                 </label>
 
                 {/* Sensitivity */}
                 <div>
-                  <span className="mb-1 block font-semibold text-slate-800 dark:text-slate-100">
+                  <span className="mb-1 block font-medium text-neutral-800 dark:text-neutral-100">
                     検出感度
                   </span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { val: 'standard', label: '標準（バランス）' },
-                        { val: 'sports_high', label: '高感度（スポーツ）' },
+                        { val: 'standard', label: '標準' },
+                        { val: 'sports_high', label: '高め' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1173,10 +1170,10 @@ export function DualSceneTuner({
                         onClick={() =>
                           onChangeSettings((prev) => ({ ...prev, sensitivity: opt.val }))
                         }
-                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-semibold ${
+                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-medium ${
                           settings.sensitivity === opt.val
-                            ? 'border-blue-500 bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                            : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                         }`}
                       >
                         {opt.label}
@@ -1187,24 +1184,24 @@ export function DualSceneTuner({
 
                 {/* Mosaic style */}
                 <div>
-                  <span className="mb-1 block font-semibold text-slate-800 dark:text-slate-100">
-                    モザイク方式
+                  <span className="mb-1 block font-medium text-neutral-800 dark:text-neutral-100">
+                    隠し方
                   </span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { val: 'irreversible_mosaic', label: '不可逆モザイク' },
-                        { val: 'solid_mask', label: '完全塗りつぶし' },
+                        { val: 'irreversible_mosaic', label: 'モザイク' },
+                        { val: 'solid_mask', label: '塗りつぶし' },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.val}
                         type="button"
                         onClick={() => onChangeSettings((prev) => ({ ...prev, style: opt.val }))}
-                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-semibold ${
+                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-medium ${
                           settings.style === opt.val
-                            ? 'border-blue-500 bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                            : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                         }`}
                       >
                         {opt.label}
@@ -1215,14 +1212,14 @@ export function DualSceneTuner({
 
                 {/* Sizing Mode */}
                 <div>
-                  <span className="mb-1 block font-semibold text-slate-800 dark:text-slate-100">
-                    タイル計算方式
+                  <span className="mb-1 block font-medium text-neutral-800 dark:text-neutral-100">
+                    粗さの基準
                   </span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { val: 'adaptive', label: '頭部連動 (推奨)' },
-                        { val: 'fixed', label: '固定ピクセル' },
+                        { val: 'adaptive', label: '顔サイズに合わせる' },
+                        { val: 'fixed', label: '固定サイズ' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1231,10 +1228,10 @@ export function DualSceneTuner({
                         onClick={() =>
                           onChangeSettings((prev) => ({ ...prev, sizingMode: opt.val }))
                         }
-                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-semibold ${
+                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-medium ${
                           settings.sizingMode === opt.val
-                            ? 'border-blue-500 bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                            : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                         }`}
                       >
                         {opt.label}
@@ -1245,8 +1242,8 @@ export function DualSceneTuner({
                   {settings.sizingMode === 'fixed' && (
                     <div className="mt-2">
                       <div className="flex justify-between text-[11px]">
-                        <label htmlFor="fixed-tile-px">固定タイル幅</label>
-                        <span className="tabular-nums font-bold">{settings.fixedTilePx}px</span>
+                        <label htmlFor="fixed-tile-px">タイル幅</label>
+                        <span className="tabular-nums font-semibold">{settings.fixedTilePx}px</span>
                       </div>
                       <input
                         id="fixed-tile-px"
@@ -1268,13 +1265,13 @@ export function DualSceneTuner({
 
                 {/* Output Resolution Cap */}
                 <div>
-                  <span className="mb-1 block font-semibold text-slate-800 dark:text-slate-100">
-                    出力解像度上限
+                  <span className="mb-1 block font-medium text-neutral-800 dark:text-neutral-100">
+                    書き出し解像度
                   </span>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
-                        { val: 'original', label: '元解像度' },
+                        { val: 'original', label: '元のまま' },
                         { val: '1080p', label: '1080p' },
                         { val: '720p', label: '720p' },
                       ] as ReadonlyArray<{ val: OutputResolutionCap; label: string }>
@@ -1285,10 +1282,10 @@ export function DualSceneTuner({
                         onClick={() =>
                           onChangeSettings((prev) => ({ ...prev, outputResolutionCap: opt.val }))
                         }
-                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-semibold ${
+                        className={`min-h-[40px] rounded-lg border px-2 text-xs font-medium ${
                           settings.outputResolutionCap === opt.val
-                            ? 'border-blue-500 bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                            : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
                         }`}
                       >
                         {opt.label}
@@ -1305,40 +1302,36 @@ export function DualSceneTuner({
             <button
               type="button"
               onClick={onStartProcessing}
-              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
+              className="inline-flex min-h-[52px] w-full items-center justify-center rounded-lg bg-blue-600 px-5 text-sm font-medium text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-900"
             >
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              この設定でモザイク処理を開始
+              {ctaLabel}
             </button>
-            <p className="flex items-center justify-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              <Zap className="h-3 w-3 text-blue-500" aria-hidden="true" />
-              <span>{speedSummary}</span>
+            <p className="tabular-nums text-center text-[11px] text-neutral-500 dark:text-neutral-400">
+              {processingSubNote}
             </p>
           </div>
         </aside>
       </div>
 
       {/* Mobile Sticky Thumb-Reachable Bottom CTA Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200/90 bg-white/95 px-3 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(15,23,42,0.12)] backdrop-blur-md dark:border-slate-800 dark:bg-[#0B0F17]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-white px-3 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] dark:border-neutral-800 dark:bg-neutral-900 lg:hidden">
         <div className="mx-auto flex max-w-xl flex-col gap-1">
           <button
             type="button"
             onClick={onStartProcessing}
-            className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 text-sm font-bold text-white shadow-md shadow-blue-600/25 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="inline-flex min-h-[52px] w-full items-center justify-center rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-            この設定でモザイク処理を開始
+            {ctaLabel}
           </button>
-          <div className="flex items-center justify-between px-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1">
-              <Shield className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+          <div className="flex items-center justify-between px-1 text-[10px] text-neutral-500 dark:text-neutral-400">
+            <span>
               {privacy.level === 'high'
-                ? '匿名性: 高い'
+                ? 'モザイク強度: 十分'
                 : privacy.level === 'standard'
-                  ? '匿名性: 標準'
-                  : '匿名性: 低い'}
+                  ? 'モザイク強度: 標準'
+                  : 'モザイク強度: 弱め'}
             </span>
-            <span>{speedSummary}</span>
+            <span className="tabular-nums">{processingSubNote}</span>
           </div>
         </div>
       </div>

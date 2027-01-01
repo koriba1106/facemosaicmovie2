@@ -1,12 +1,12 @@
 {
-  "name": "FaceMosaic — 端末内完結 AI自動追尾モザイク",
+  "name": "FaceMosaic — 動画モザイク処理",
   "short_name": "FaceMosaic",
-  "description": "動画は端末外へ一切送信されません。人間の頭部・後頭部・横顔・高速スポーツを自動追尾してモザイク処理しMP4で書き出します。",
+  "description": "ブラウザ内で動画の顔や頭部に自動でモザイクをかけ、MP4として保存できるツールです。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0B0F17",
-  "theme_color": "#0B0F17",
+  "background_color": "#F5F6F8",
+  "theme_color": "#FFFFFF",
   "icons": [
     {
       "src": "./favicon.svg",
