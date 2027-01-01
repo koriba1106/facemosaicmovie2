@@ -17,7 +17,7 @@
     "integrity": "node scripts/generate-integrity.mjs"
   },
   "dependencies": {
-    "lucide-react": "^0.511.0",
+    "lucide-react": "^1.96.0",
     "mediabunny": "^1.24.0",
     "onnxruntime-web": "^1.22.0",
     "react": "^19.1.0",
