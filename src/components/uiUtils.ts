@@ -1,4 +1,4 @@
-import { MEDIA_LIMITS, MOSAIC_DEFAULTS } from '../config/constants';
+import { MEDIA_LIMITS, MOSAIC_DEFAULTS, TRACKING_CONFIG } from '../config/constants';
 import type {
   CapabilityReport,
   ExecutionProviderTier,
@@ -72,6 +72,10 @@ export function createDefaultSettings(
     keepAudio: true,
     outputResolutionCap: isMobile && isOver1080p ? '1080p' : 'original',
     trimToMaxDuration,
+    minTrackHits: TRACKING_CONFIG.DEFAULT_MIN_TRACK_HITS,
+    minTrackMeanConf: TRACKING_CONFIG.DEFAULT_MIN_TRACK_MEAN_CONF,
+    strongTrackPeakConf: TRACKING_CONFIG.DEFAULT_STRONG_TRACK_PEAK_CONF,
+    reviewTracksBeforeExport: true,
   };
 }
 

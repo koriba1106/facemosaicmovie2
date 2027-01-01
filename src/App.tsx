@@ -6,6 +6,7 @@ import { DurationGuardModal } from './components/DurationGuardModal';
 import { ExportResultView } from './components/ExportResultView';
 import { HeaderBar } from './components/HeaderBar';
 import { ProcessingView } from './components/ProcessingView';
+import { TrackReviewModal } from './components/TrackReviewModal';
 import { VideoDropzone } from './components/VideoDropzone';
 import {
   buildSafeDiagnostics,
@@ -45,6 +46,7 @@ import type {
   ManualOverride,
   MosaicSettings,
   ProcessingProgress,
+  TrackSummary,
   VideoMetadataSummary,
 } from './types/domain';
 import { AppError, getUserErrorMessage, type AppErrorCode } from './types/errors';
@@ -144,6 +146,7 @@ export function App() {
 
   // Modals, Errors & Toasts
   const [audioFallbackOpen, setAudioFallbackOpen] = useState<boolean>(false);
+  const [trackReviewSummaries, setTrackReviewSummaries] = useState<TrackSummary[] | null>(null);
   const [errorBanner, setErrorBanner] = useState<ErrorBannerState | null>(null);
   const [diagnosticsCopied, setDiagnosticsCopied] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -154,6 +157,7 @@ export function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const opfsSessionRef = useRef<OpfsSessionHandle | null>(null);
   const jobLockRef = useRef<ExclusiveJobLockHandle | null>(null);
+  const trackReviewResolverRef = useRef<((excluded: Set<number> | null) => void) | null>(null);
   const scene1Ref = useRef<ExtractedScene | null>(null);
   const scene2Ref = useRef<ExtractedScene | null>(null);
   const settingsRef = useRef<MosaicSettings>(settings);
@@ -169,6 +173,13 @@ export function App() {
   scene2Ref.current = scene2;
   settingsRef.current = settings;
   wakeLockActiveRef.current = wakeLockActive;
+
+  const resolvePendingTrackReview = useCallback((excluded: Set<number> | null) => {
+    const resolver = trackReviewResolverRef.current;
+    trackReviewResolverRef.current = null;
+    setTrackReviewSummaries(null);
+    resolver?.(excluded);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -237,6 +248,9 @@ export function App() {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      const pendingReview = trackReviewResolverRef.current;
+      trackReviewResolverRef.current = null;
+      pendingReview?.(null);
       abortControllerRef.current?.abort();
       void wakeLockRef.current?.release();
       void jobLockRef.current?.release();
@@ -618,10 +632,17 @@ export function App() {
     );
   }, [reanalyzeScenesWithSettings]);
 
-  const handleAddManualOverride = useCallback((override: ManualOverride) => {
-    setManualOverrides((prev) => [...prev, override]);
-    showToast('手動モザイク枠を追加しました。');
-  }, [showToast]);
+  const handleAddManualOverride = useCallback(
+    (override: ManualOverride) => {
+      setManualOverrides((prev) => [...prev, override]);
+      showToast(
+        override.action === 'exclude'
+          ? '除外枠（追従）を追加しました。'
+          : '手動モザイク枠を追加しました。',
+      );
+    },
+    [showToast],
+  );
 
   const handleToggleOverrideScope = useCallback(
     (id: string, fullVideo: boolean) => {
@@ -798,6 +819,15 @@ export function App() {
             void saveCheckpoint(cp).catch(() => undefined);
             void session?.markRecoverable().catch(() => undefined);
           },
+          onReviewTracks: (summaries) =>
+            new Promise<Set<number> | null>((resolve) => {
+              if (controller.signal.aborted) {
+                resolve(null);
+                return;
+              }
+              trackReviewResolverRef.current = resolve;
+              setTrackReviewSummaries(summaries);
+            }),
         });
 
         // Cleanup ephemeral session & checkpoint upon verified success
@@ -850,6 +880,7 @@ export function App() {
           setStep(scene1Ref.current && scene2Ref.current ? 'TUNING' : 'IDLE');
         }
       } finally {
+        resolvePendingTrackReview(null);
         abortControllerRef.current = null;
         await wakeLockRef.current?.release().catch(() => undefined);
         await lockHandle.release().catch(() => undefined);
@@ -865,6 +896,7 @@ export function App() {
       ensureDetectorInitialized,
       manualOverrides,
       notifyOnComplete,
+      resolvePendingTrackReview,
       selectedFile,
       settings,
       showToast,
@@ -874,8 +906,9 @@ export function App() {
   );
 
   const handleCancelProcessing = useCallback(() => {
+    resolvePendingTrackReview(null);
     abortControllerRef.current?.abort();
-  }, []);
+  }, [resolvePendingTrackReview]);
 
   const handleContinueWithoutAudio = useCallback(() => {
     setAudioFallbackOpen(false);
@@ -901,6 +934,7 @@ export function App() {
     sceneChangeReqIdRef.current[1] += 1;
     sceneChangeReqIdRef.current[2] += 1;
 
+    resolvePendingTrackReview(null);
     abortControllerRef.current?.abort();
     await wakeLockRef.current?.release().catch(() => undefined);
 
@@ -930,7 +964,7 @@ export function App() {
     setErrorBanner(null);
     setStep('IDLE');
     showToast('端末内の一時データを完全に消去しました。');
-  }, [showToast]);
+  }, [resolvePendingTrackReview, showToast]);
 
   const handleDismissCheckpoint = useCallback(async () => {
     await wipeAllSessions().catch(() => undefined);
@@ -1119,6 +1153,14 @@ export function App() {
           audioCodec={videoMeta?.audioCodec}
           onContinueWithoutAudio={handleContinueWithoutAudio}
           onCancel={() => setAudioFallbackOpen(false)}
+        />
+      )}
+
+      {trackReviewSummaries !== null && (
+        <TrackReviewModal
+          summaries={trackReviewSummaries}
+          onConfirm={(excluded) => resolvePendingTrackReview(excluded)}
+          onCancel={() => resolvePendingTrackReview(null)}
         />
       )}
 

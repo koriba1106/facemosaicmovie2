@@ -36,6 +36,14 @@ export interface MosaicSettings {
   outputResolutionCap: OutputResolutionCap;
   /** Trim to first 300s if input > 5 min */
   trimToMaxDuration: boolean;
+  /** Track confirmation gate: minimum hits before mosaicking a low-peak track (default 3) */
+  minTrackHits?: number;
+  /** Track confirmation gate: minimum mean confidence (default 0.40) */
+  minTrackMeanConf?: number;
+  /** Privacy-first peak confidence override: always keep tracks reaching this peak (default 0.85) */
+  strongTrackPeakConf?: number;
+  /** Show pre-export detected-track review modal between Pass 1 and Pass 2 (default true) */
+  reviewTracksBeforeExport?: boolean;
 }
 
 export type PrivacyLevel = 'high' | 'standard' | 'low';
@@ -91,6 +99,20 @@ export interface Tracklet {
   avgColorHist?: Float32Array;
 }
 
+export interface TrackSummary {
+  trackId: number;
+  startSec: number;
+  endSec: number;
+  hits: number;
+  meanConf: number;
+  peakConf: number;
+  peakTimeSec: number;
+  peakBox: NormalizedBox;
+  flags: string[];
+  suspicious: boolean;
+  thumbnailDataUrl?: string;
+}
+
 export interface MosaicMaskItem {
   /** Center and radii in normalized [0..1] coordinates */
   cx: number;
@@ -111,6 +133,8 @@ export interface ManualOverride {
   startSec: number;
   endSec: number;
   box: NormalizedBox;
+  /** When true on an 'exclude' override, excludes any track overlapping this box across its entire lifetime */
+  followTrack?: boolean;
 }
 
 export interface UncertainMoment {

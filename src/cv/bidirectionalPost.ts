@@ -7,6 +7,7 @@ import type {
   NormalizedBox,
   Tracklet,
   TrackObservation,
+  TrackSummary,
   UncertainMoment,
 } from '../types/domain.ts';
 import { histogramCosineSimilarity } from './cmcOpticalFlow.ts';
@@ -230,6 +231,185 @@ export function stitchTrackletsByScene(
 }
 
 /**
+ * Summarizes a tracklet for confirmation gating and pre-export Track Review UI.
+ * Uses detected / body_prior observations (falling back to all observations if none).
+ */
+export function summarizeTracklet(tracklet: Tracklet): TrackSummary {
+  const allSorted = [...tracklet.observations].sort((a, b) => a.frameIndex - b.frameIndex);
+  const directObs = allSorted.filter(
+    (o) => o.source === 'detected' || o.source === 'body_prior',
+  );
+  const basis = directObs.length > 0 ? directObs : allSorted;
+
+  if (basis.length === 0) {
+    return {
+      trackId: tracklet.id,
+      startSec: 0,
+      endSec: 0,
+      hits: 0,
+      meanConf: 0,
+      peakConf: 0,
+      peakTimeSec: 0,
+      peakBox: { x1: 0, y1: 0, x2: 0, y2: 0 },
+      flags: ['短時間', '信頼度が低い'],
+      suspicious: true,
+    };
+  }
+
+  const hits = basis.length;
+  let sumConf = 0;
+  let sumW = 0;
+  let minConf = Number.POSITIVE_INFINITY;
+  let maxConf = -1;
+  let peakObs = basis[0]!;
+  let allBodyPrior = true;
+
+  for (let i = 0; i < basis.length; i++) {
+    const o = basis[i]!;
+    sumConf += o.conf;
+    sumW += o.w;
+    if (o.conf < minConf) minConf = o.conf;
+    if (o.conf > maxConf) {
+      maxConf = o.conf;
+      peakObs = o;
+    }
+    if (o.source !== 'body_prior') {
+      allBodyPrior = false;
+    }
+  }
+
+  const meanConf = sumConf / hits;
+  const meanW = sumW / hits;
+  const startSec = (allSorted[0]?.ptsUs ?? basis[0]!.ptsUs) / 1e6;
+  const endSec = (allSorted[allSorted.length - 1]?.ptsUs ?? basis[hits - 1]!.ptsUs) / 1e6;
+  const peakBox: NormalizedBox = {
+    x1: clamp01(peakObs.cx - 0.5 * peakObs.w),
+    y1: clamp01(peakObs.cy - 0.5 * peakObs.h),
+    x2: clamp01(peakObs.cx + 0.5 * peakObs.w),
+    y2: clamp01(peakObs.cy + 0.5 * peakObs.h),
+  };
+
+  const flags: string[] = [];
+  if (hits < 6) {
+    flags.push('短時間');
+  }
+  if (meanConf < 0.55) {
+    flags.push('信頼度が低い');
+  }
+  if (maxConf - minConf > 0.45 && hits >= 4) {
+    flags.push('信頼度が不安定');
+  }
+  if (meanW > 0.45) {
+    flags.push('巨大な枠');
+  }
+  if (allBodyPrior) {
+    flags.push('体の推定のみ');
+  }
+
+  return {
+    trackId: tracklet.id,
+    startSec,
+    endSec,
+    hits,
+    meanConf,
+    peakConf: maxConf,
+    peakTimeSec: peakObs.ptsUs / 1e6,
+    peakBox,
+    flags,
+    suspicious: flags.length > 0,
+  };
+}
+
+export interface StitchAndConfirmOptions {
+  maxGapSec?: number;
+  minTrackHits?: number;
+  minTrackMeanConf?: number;
+  strongTrackPeakConf?: number;
+  manualOverrides?: readonly ManualOverride[];
+}
+
+function trackMatchesFollowExclude(
+  tracklet: Tracklet,
+  followExcludes: readonly ManualOverride[],
+): boolean {
+  if (followExcludes.length === 0) return false;
+  for (let i = 0; i < tracklet.observations.length; i++) {
+    const obs = tracklet.observations[i];
+    if (!obs) continue;
+    const timeSec = obs.ptsUs / 1e6;
+    const obsBox: NormalizedBox = {
+      x1: clamp01(obs.cx - 0.5 * obs.w),
+      y1: clamp01(obs.cy - 0.5 * obs.h),
+      x2: clamp01(obs.cx + 0.5 * obs.w),
+      y2: clamp01(obs.cy + 0.5 * obs.h),
+    };
+
+    for (let k = 0; k < followExcludes.length; k++) {
+      const ov = followExcludes[k];
+      if (!ov || timeSec < ov.startSec || timeSec > ov.endSec) continue;
+      const centerInside =
+        obs.cx >= ov.box.x1 &&
+        obs.cx <= ov.box.x2 &&
+        obs.cy >= ov.box.y1 &&
+        obs.cy <= ov.box.y2;
+      if (centerInside || computeBoxIoU(obsBox, ov.box) > 0.25) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Stitches tracklets per scene, removes any track matching a `followTrack: true`
+ * exclusion anchor across its ENTIRE lifetime, and applies the Track Confirmation Gate
+ * (keeping tracks with `peakConf >= strongTrackPeakConf` OR `hits >= minTrackHits && meanConf >= minTrackMeanConf`).
+ */
+export function stitchAndConfirmTracklets(
+  tracklets: readonly Tracklet[],
+  options: StitchAndConfirmOptions = {},
+): { confirmed: Tracklet[]; dropped: TrackSummary[] } {
+  const maxGapSec = options.maxGapSec ?? TRACKING_CONFIG.MAX_STITCH_GAP_SEC;
+  const minTrackHits = options.minTrackHits ?? TRACKING_CONFIG.DEFAULT_MIN_TRACK_HITS;
+  const minTrackMeanConf = options.minTrackMeanConf ?? TRACKING_CONFIG.DEFAULT_MIN_TRACK_MEAN_CONF;
+  const strongTrackPeakConf =
+    options.strongTrackPeakConf ?? TRACKING_CONFIG.DEFAULT_STRONG_TRACK_PEAK_CONF;
+  const manualOverrides = options.manualOverrides ?? [];
+
+  const stitched = stitchTrackletsByScene(tracklets, maxGapSec);
+  const followExcludes = manualOverrides.filter(
+    (ov) => ov.action === 'exclude' && ov.followTrack === true,
+  );
+
+  const confirmed: Tracklet[] = [];
+  const dropped: TrackSummary[] = [];
+
+  for (let i = 0; i < stitched.length; i++) {
+    const tracklet = stitched[i];
+    if (!tracklet || tracklet.observations.length === 0) continue;
+
+    const summary = summarizeTracklet(tracklet);
+
+    if (trackMatchesFollowExclude(tracklet, followExcludes)) {
+      dropped.push(summary);
+      continue;
+    }
+
+    const passesGate =
+      summary.peakConf >= strongTrackPeakConf ||
+      (summary.hits >= minTrackHits && summary.meanConf >= minTrackMeanConf);
+
+    if (passesGate) {
+      confirmed.push(tracklet);
+    } else {
+      dropped.push(summary);
+    }
+  }
+
+  return { confirmed, dropped };
+}
+
+/**
  * Fills interior missing frame gaps within a single tracklet using Cubic Hermite
  * spline interpolation and uncertainty box expansion:
  *   expansion = min(MAX_GAP_EXPANSION, 1 + GAP_EXPANSION_PER_FRAME * distFromObserved)
@@ -326,16 +506,24 @@ export function interpolateTrackletGaps(
 }
 
 /**
- * Velocity-adaptive anisotropic motion-blur expansion:
- *   w' = w + shutter * |vx|
- *   h' = h + shutter * |vy|
+ * Velocity-adaptive anisotropic motion-blur expansion capped at 0.5x box size:
+ *   w' = w + min(shutter * |vx|, 0.5 * w)
+ *   h' = h + min(shutter * |vy|, 0.5 * h)
  */
 export function applyMotionBlurExpansion(
   obs: TrackObservation,
   shutterSec: number = TRACKING_CONFIG.MOTION_BLUR_SHUTTER_SEC,
 ): TrackObservation {
-  const newW = Math.min(1, obs.w + shutterSec * Math.abs(obs.vx));
-  const newH = Math.min(1, obs.h + shutterSec * Math.abs(obs.vy));
+  const expandW = Math.min(
+    shutterSec * Math.abs(obs.vx),
+    TRACKING_CONFIG.MAX_MOTION_BLUR_BOX_RATIO * obs.w,
+  );
+  const expandH = Math.min(
+    shutterSec * Math.abs(obs.vy),
+    TRACKING_CONFIG.MAX_MOTION_BLUR_BOX_RATIO * obs.h,
+  );
+  const newW = Math.min(1, obs.w + expandW);
+  const newH = Math.min(1, obs.h + expandH);
   return {
     ...obs,
     w: newW,
@@ -447,11 +635,42 @@ export function applyPrePostRollPadding(
   };
 }
 
+function clampEnvelopeSpan(
+  envStart: number,
+  envEnd: number,
+  origStart: number,
+  origEnd: number,
+  maxSpan: number,
+): [number, number] {
+  const curSpan = envEnd - envStart;
+  if (curSpan <= maxSpan) {
+    return [envStart, envEnd];
+  }
+  const origSpan = origEnd - origStart;
+  const targetSpan = Math.max(maxSpan, origSpan);
+  const excess = curSpan - targetSpan;
+  if (excess <= 0) {
+    return [envStart, envEnd];
+  }
+
+  const leftSlack = Math.max(0, origStart - envStart);
+  const rightSlack = Math.max(0, envEnd - origEnd);
+  const totalSlack = leftSlack + rightSlack;
+  if (totalSlack <= 1e-9) {
+    return [origStart, origEnd];
+  }
+
+  const trimLeft = Math.min(leftSlack, excess * (leftSlack / totalSlack));
+  const trimRight = Math.min(rightSlack, excess * (rightSlack / totalSlack));
+  return [envStart + trimLeft, envEnd - trimRight];
+}
+
 /**
- * Smooths a tracklet using One-Euro Filters with a strict **Envelope Clamp** invariant:
- * For every observation, the smoothed box ALWAYS contains the original observed box
- * (`finalX1 <= origX1 && finalY1 <= origY1 && finalX2 >= origX2 && finalY2 >= origY2`
- * within `[0..1]`), preventing filter-lag face leaks during sudden sports turns.
+ * Smooths a tracklet using One-Euro Filters with jump snap and a strict
+ * **Envelope Clamp** invariant capped at 1.45x box size:
+ * - Resets the 4 filters if smoothed center lags by > max(0.6 * dim, 0.08)
+ * - Guarantees every smoothed box contains the original observed box while
+ *   preventing whip-pan/stitch giant-oval inflation.
  */
 export function smoothTrackletWithEnvelopeClamp(
   tracklet: Tracklet,
@@ -477,10 +696,30 @@ export function smoothTrackletWithEnvelopeClamp(
     const dt = prevPtsUs === null ? 1 / 30 : clamp((obs.ptsUs - prevPtsUs) / 1e6, 0.001, 0.25);
     prevPtsUs = obs.ptsUs;
 
-    const smCx = fCx.filter(obs.cx, dt);
-    const smCy = fCy.filter(obs.cy, dt);
-    const smW = Math.max(1e-4, fW.filter(obs.w, dt));
-    const smH = Math.max(1e-4, fH.filter(obs.h, dt));
+    let smCx = fCx.filter(obs.cx, dt);
+    let smCy = fCy.filter(obs.cy, dt);
+    let smW = Math.max(1e-4, fW.filter(obs.w, dt));
+    let smH = Math.max(1e-4, fH.filter(obs.h, dt));
+
+    // Jump snap: reset filters on abrupt whip-pans / stitches so masks never bloat across the frame
+    const jumpThreshX = Math.max(
+      TRACKING_CONFIG.ONE_EURO_JUMP_SNAP_BOX_RATIO * obs.w,
+      TRACKING_CONFIG.ONE_EURO_JUMP_SNAP_MIN,
+    );
+    const jumpThreshY = Math.max(
+      TRACKING_CONFIG.ONE_EURO_JUMP_SNAP_BOX_RATIO * obs.h,
+      TRACKING_CONFIG.ONE_EURO_JUMP_SNAP_MIN,
+    );
+    if (Math.abs(smCx - obs.cx) > jumpThreshX || Math.abs(smCy - obs.cy) > jumpThreshY) {
+      fCx.reset();
+      fCy.reset();
+      fW.reset();
+      fH.reset();
+      smCx = fCx.filter(obs.cx, dt);
+      smCy = fCy.filter(obs.cy, dt);
+      smW = Math.max(1e-4, fW.filter(obs.w, dt));
+      smH = Math.max(1e-4, fH.filter(obs.h, dt));
+    }
 
     const origX1 = clamp01(obs.cx - 0.5 * obs.w);
     const origY1 = clamp01(obs.cy - 0.5 * obs.h);
@@ -492,11 +731,24 @@ export function smoothTrackletWithEnvelopeClamp(
     const smX2 = clamp01(smCx + 0.5 * smW);
     const smY2 = clamp01(smCy + 0.5 * smH);
 
-    // Strict Envelope Clamp: union of smoothed box and original observed box
-    const envX1 = Math.min(origX1, smX1);
-    const envY1 = Math.min(origY1, smY1);
-    const envX2 = Math.max(origX2, smX2);
-    const envY2 = Math.max(origY2, smY2);
+    // Strict Envelope Clamp with 1.45x max containment width/height cap
+    const maxW = TRACKING_CONFIG.ONE_EURO_MAX_CONTAINMENT_MULTIPLIER * Math.max(obs.w, smW);
+    const maxH = TRACKING_CONFIG.ONE_EURO_MAX_CONTAINMENT_MULTIPLIER * Math.max(obs.h, smH);
+
+    const [envX1, envX2] = clampEnvelopeSpan(
+      Math.min(origX1, smX1),
+      Math.max(origX2, smX2),
+      origX1,
+      origX2,
+      maxW,
+    );
+    const [envY1, envY2] = clampEnvelopeSpan(
+      Math.min(origY1, smY1),
+      Math.max(origY2, smY2),
+      origY1,
+      origY2,
+      maxH,
+    );
 
     smoothed.push({
       ...obs,
@@ -801,13 +1053,20 @@ export interface BidirectionalPostInput {
   sceneCutFrames?: readonly number[];
   settings: MosaicSettings;
   manualOverrides?: readonly ManualOverride[];
+  /** When true, skips re-running stitchAndConfirmTracklets (caller already confirmed tracklets) */
+  prepared?: boolean;
+  /** Optional track IDs excluded by the pre-export Track Review Modal */
+  excludedTrackIds?: Iterable<number>;
 }
+
+export type BidirectionalPostOptions = BidirectionalPostInput;
 
 export interface BidirectionalPostResult {
   stitchedTracklets: Tracklet[];
   processedTracklets: Tracklet[];
   masksByFrame: Map<number, MosaicMaskItem[]>;
   uncertainMoments: UncertainMoment[];
+  droppedTracklets: TrackSummary[];
 }
 
 /**
@@ -901,10 +1160,35 @@ export function runBidirectionalPostProcessing(
     sceneCutFrames = [],
     settings,
     manualOverrides = [],
+    prepared = false,
+    excludedTrackIds,
   } = input;
 
-  // 1. Stitch tracklets strictly within each sceneId
-  const stitchedTracklets = stitchTrackletsByScene(tracklets);
+  // 1. Stitch & confirm tracklets strictly within each sceneId (unless caller already prepared them)
+  let baseTracklets: Tracklet[];
+  let droppedTracklets: TrackSummary[] = [];
+  if (prepared) {
+    baseTracklets = tracklets.map((t) => ({
+      ...t,
+      observations: [...t.observations].sort((a, b) => a.frameIndex - b.frameIndex),
+    }));
+  } else {
+    const confirmedRes = stitchAndConfirmTracklets(tracklets, {
+      minTrackHits: settings.minTrackHits,
+      minTrackMeanConf: settings.minTrackMeanConf,
+      strongTrackPeakConf: settings.strongTrackPeakConf,
+      manualOverrides,
+    });
+    baseTracklets = confirmedRes.confirmed;
+    droppedTracklets = confirmedRes.dropped;
+  }
+
+  // Filter out track IDs manually excluded via Track Review Modal
+  const excludedSet = excludedTrackIds ? new Set<number>(excludedTrackIds) : null;
+  const stitchedTracklets =
+    excludedSet && excludedSet.size > 0
+      ? baseTracklets.filter((t) => !excludedSet.has(t.id))
+      : baseTracklets;
 
   // Determine exact frame boundaries for every scene
   const sceneRanges = computeSceneRanges(frameTimestampsUs.length, frameSceneIds, stitchedTracklets);
@@ -963,5 +1247,6 @@ export function runBidirectionalPostProcessing(
     processedTracklets,
     masksByFrame,
     uncertainMoments,
+    droppedTracklets,
   };
 }

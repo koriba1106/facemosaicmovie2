@@ -92,10 +92,25 @@ export const TRACKING_CONFIG = {
   SCENE_CUT_MIN_INLIER_RATIO: 0.22,
   /** Adaptive tiling trigger threshold (head width / frame width) */
   SMALL_HEAD_TILING_RATIO: 0.025,
-  /** One-Euro Filter defaults */
+  /** 2x2 tile artifact guards: reject giant or inner-border-clipped tile crops */
+  TILE_MAX_BOX_RATIO: 0.4,
+  TILE_INNER_BORDER_MARGIN: 0.02,
+  /** Reject extreme non-head aspect ratios (wall pipes, narrow bars) */
+  MIN_HEAD_ASPECT_RATIO: 0.35,
+  MAX_HEAD_ASPECT_RATIO: 2.8,
+  /** Track confirmation gate (suppresses flickering non-human false positives) */
+  DEFAULT_MIN_TRACK_HITS: 3,
+  DEFAULT_MIN_TRACK_MEAN_CONF: 0.4,
+  DEFAULT_STRONG_TRACK_PEAK_CONF: 0.85,
+  /** One-Euro Filter defaults & containment jump cap */
   ONE_EURO_MIN_CUTOFF: 1.5,
   ONE_EURO_BETA: 0.08,
   ONE_EURO_D_CUTOFF: 1.0,
+  ONE_EURO_MAX_CONTAINMENT_MULTIPLIER: 1.45,
+  ONE_EURO_JUMP_SNAP_MIN: 0.08,
+  ONE_EURO_JUMP_SNAP_BOX_RATIO: 0.6,
+  /** Cap velocity-adaptive motion-blur expansion relative to box size */
+  MAX_MOTION_BLUR_BOX_RATIO: 0.5,
 } as const;
 
 export const CHECKPOINT_CONFIG = {

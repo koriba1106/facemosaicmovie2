@@ -574,10 +574,26 @@ export function parseDeimv2Output(
 
     const conf = clamp01(r.score);
     const cls = r.classId;
+    const boxW = nx2 - nx1;
+    const boxH = ny2 - ny1;
 
     if (cls === WHOLEBODY34_CLASSES.HEAD || HEAD_DIRECTION_CLASSES.has(cls)) {
+      const aspect = boxW / Math.max(boxH, 1e-4);
+      if (
+        aspect < TRACKING_CONFIG.MIN_HEAD_ASPECT_RATIO ||
+        aspect > TRACKING_CONFIG.MAX_HEAD_ASPECT_RATIO
+      ) {
+        continue;
+      }
       rawHeadAndDir.push({ x1: nx1, y1: ny1, x2: nx2, y2: ny2, conf, source: 'head' });
     } else if (cls === WHOLEBODY34_CLASSES.FACE) {
+      const aspect = boxW / Math.max(boxH, 1e-4);
+      if (
+        aspect < TRACKING_CONFIG.MIN_HEAD_ASPECT_RATIO ||
+        aspect > TRACKING_CONFIG.MAX_HEAD_ASPECT_RATIO
+      ) {
+        continue;
+      }
       rawFaces.push({ x1: nx1, y1: ny1, x2: nx2, y2: ny2, conf, source: 'face' });
     } else if (cls === WHOLEBODY34_CLASSES.BODY) {
       bodies.push({ x1: nx1, y1: ny1, x2: nx2, y2: ny2 });
@@ -630,6 +646,37 @@ export function parseDeimv2Output(
 
   mergedHeads.sort((a, b) => b.conf - a.conf);
   return mergedHeads;
+}
+
+/**
+ * Guards 2x2 tile detections against giant cropped foreground artifacts and
+ * partial detections clipped against an inner tile border.
+ */
+export function isTileCandidateValid(
+  tile: NormalizedBox,
+  nx1: number,
+  ny1: number,
+  nx2: number,
+  ny2: number,
+): boolean {
+  const bw = nx2 - nx1;
+  const bh = ny2 - ny1;
+  if (
+    bw <= 1e-4 ||
+    bh <= 1e-4 ||
+    bw > TRACKING_CONFIG.TILE_MAX_BOX_RATIO ||
+    bh > TRACKING_CONFIG.TILE_MAX_BOX_RATIO
+  ) {
+    return false;
+  }
+
+  const margin = TRACKING_CONFIG.TILE_INNER_BORDER_MARGIN;
+  if (tile.x1 > 1e-6 && nx1 < margin) return false;
+  if (tile.x2 < 1 - 1e-6 && nx2 > 1 - margin) return false;
+  if (tile.y1 > 1e-6 && ny1 < margin) return false;
+  if (tile.y2 < 1 - 1e-6 && ny2 > 1 - margin) return false;
+
+  return true;
 }
 
 /**
@@ -748,6 +795,471 @@ function preprocessRgbaCropToChw(
 
 const FULL_FRAME_CROP: NormalizedBox = { x1: 0, y1: 0, x2: 1, y2: 1 };
 
+const GPU_PATCH_GATHER_NODE = '/model/decoder/GatherElements';
+const GPU_PATCH_PROJ_INIT = '/model/decoder/decoder/integral/Identity_output_0';
+const GPU_PATCH_PROJ_2D_NAME = '_gpu_proj_2d';
+const GPU_PATCH_SQUEEZE_AXES_NAME = '_gpu_squeeze_axes';
+const GPU_PATCH_GE_SLICE_NODE = '_gpu_ge_slice';
+const GPU_PATCH_GE_SLICED_NAME = '_gpu_ge_sliced';
+const GPU_PATCH_GE_STARTS_NAME = '_gpu_ge_starts';
+const GPU_PATCH_GE_ENDS_NAME = '_gpu_ge_ends';
+const GPU_PATCH_GE_AXES_NAME = '_gpu_ge_axes';
+
+const PB_TEXT_ENCODER = new TextEncoder();
+const PB_TEXT_DECODER = new TextDecoder();
+
+interface PbFieldSlice {
+  fieldNumber: number;
+  wireType: number;
+  rawStart: number;
+  rawEnd: number;
+  payloadStart: number;
+  payloadEnd: number;
+  varintValue: number;
+}
+
+function readPbVarint(buf: Uint8Array, offset: number, end: number): { value: number; next: number } | null {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  while (pos < end && shift < 70n) {
+    const byte = buf[pos++] ?? 0;
+    result |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) {
+      return { value: Number(result), next: pos };
+    }
+    shift += 7n;
+  }
+  return null;
+}
+
+function encodePbVarint(value: number | bigint): Uint8Array {
+  let v = typeof value === 'bigint' ? value : BigInt(Math.max(0, Math.floor(value)));
+  if (v < 0n) {
+    // Two's complement 64-bit unsigned representation for negative int64 varint
+    v = BigInt.asUintN(64, v);
+  }
+  const bytes: number[] = [];
+  do {
+    let byte = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v !== 0n) byte |= 0x80;
+    bytes.push(byte);
+  } while (v !== 0n);
+  return new Uint8Array(bytes);
+}
+
+function scanPbFields(buf: Uint8Array, start: number, end: number): PbFieldSlice[] | null {
+  const fields: PbFieldSlice[] = [];
+  let pos = start;
+  while (pos < end) {
+    const rawStart = pos;
+    const tagRes = readPbVarint(buf, pos, end);
+    if (!tagRes) return null;
+    pos = tagRes.next;
+
+    const fieldNumber = tagRes.value >>> 3;
+    const wireType = tagRes.value & 7;
+    if (fieldNumber <= 0) return null;
+
+    if (wireType === 0) {
+      const valRes = readPbVarint(buf, pos, end);
+      if (!valRes) return null;
+      pos = valRes.next;
+      fields.push({
+        fieldNumber,
+        wireType,
+        rawStart,
+        rawEnd: pos,
+        payloadStart: rawStart,
+        payloadEnd: pos,
+        varintValue: valRes.value,
+      });
+    } else if (wireType === 1) {
+      if (pos + 8 > end) return null;
+      pos += 8;
+      fields.push({
+        fieldNumber,
+        wireType,
+        rawStart,
+        rawEnd: pos,
+        payloadStart: pos - 8,
+        payloadEnd: pos,
+        varintValue: 0,
+      });
+    } else if (wireType === 2) {
+      const lenRes = readPbVarint(buf, pos, end);
+      if (!lenRes || lenRes.value < 0 || lenRes.next + lenRes.value > end) return null;
+      const payloadStart = lenRes.next;
+      const payloadEnd = payloadStart + lenRes.value;
+      pos = payloadEnd;
+      fields.push({
+        fieldNumber,
+        wireType,
+        rawStart,
+        rawEnd: pos,
+        payloadStart,
+        payloadEnd,
+        varintValue: 0,
+      });
+    } else if (wireType === 5) {
+      if (pos + 4 > end) return null;
+      pos += 4;
+      fields.push({
+        fieldNumber,
+        wireType,
+        rawStart,
+        rawEnd: pos,
+        payloadStart: pos - 4,
+        payloadEnd: pos,
+        varintValue: 0,
+      });
+    } else {
+      return null;
+    }
+  }
+  return fields;
+}
+
+function concatUint8Arrays(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    total += chunks[i]?.byteLength ?? 0;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    if (!c || c.byteLength === 0) continue;
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+function encodePbVarintField(fieldNumber: number, value: number | bigint): Uint8Array {
+  const tag = encodePbVarint((fieldNumber << 3) | 0);
+  const val = encodePbVarint(value);
+  return concatUint8Arrays([tag, val]);
+}
+
+function encodePbLengthDelimitedField(fieldNumber: number, payload: Uint8Array): Uint8Array {
+  const tag = encodePbVarint((fieldNumber << 3) | 2);
+  const len = encodePbVarint(payload.byteLength);
+  return concatUint8Arrays([tag, len, payload]);
+}
+
+function encodePbStringField(fieldNumber: number, text: string): Uint8Array {
+  return encodePbLengthDelimitedField(fieldNumber, PB_TEXT_ENCODER.encode(text));
+}
+
+function decodePbString(buf: Uint8Array, f: PbFieldSlice): string {
+  return PB_TEXT_DECODER.decode(buf.subarray(f.payloadStart, f.payloadEnd));
+}
+
+function encodeInt64TensorProto(name: string, values: readonly bigint[]): Uint8Array {
+  const rawBytes = new Uint8Array(values.length * 8);
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  for (let i = 0; i < values.length; i++) {
+    view.setBigInt64(i * 8, values[i] ?? 0n, true);
+  }
+  return concatUint8Arrays([
+    encodePbVarintField(1, values.length), // dims: [values.length]
+    encodePbVarintField(2, 7), // data_type: TensorProto.INT64 (7)
+    encodePbStringField(8, name),
+    encodePbLengthDelimitedField(9, rawBytes), // raw_data
+  ]);
+}
+
+function encodeNodeProto(
+  name: string,
+  opType: string,
+  inputs: readonly string[],
+  outputs: readonly string[],
+): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < inputs.length; i++) {
+    const inp = inputs[i];
+    if (inp !== undefined) chunks.push(encodePbStringField(1, inp));
+  }
+  for (let i = 0; i < outputs.length; i++) {
+    const out = outputs[i];
+    if (out !== undefined) chunks.push(encodePbStringField(2, out));
+  }
+  chunks.push(encodePbStringField(3, name));
+  chunks.push(encodePbStringField(4, opType));
+  return concatUint8Arrays(chunks);
+}
+
+/**
+ * In-memory lightweight ONNX protobuf wire-format patcher for WebGPU / DirectML
+ * compatibility on DEIMv2-Wholebody34 (applied AFTER SHA-256 verification of the
+ * untouched model bytes):
+ * 1) Slices `/model/decoder/GatherElements` input 0 along axis 2 `[0:1]` so
+ *    non-gather dims match indices `(1, 680, 1)`.
+ * 2) Reshapes 1D RHS initializer `/model/decoder/decoder/integral/Identity_output_0`
+ *    `[33]` -> `[33, 1]` (`_gpu_proj_2d`) and replaces the 3 `MatMul` nodes using it
+ *    with `MatMul(..., _gpu_proj_2d)` + `Squeeze(..., [-1])`.
+ */
+export function patchDeimv2ForGpu(modelBytes: Uint8Array): Uint8Array {
+  const modelFields = scanPbFields(modelBytes, 0, modelBytes.byteLength);
+  if (!modelFields) return modelBytes;
+
+  let graphFieldIdx = -1;
+  for (let i = 0; i < modelFields.length; i++) {
+    const f = modelFields[i];
+    if (f && f.fieldNumber === 7 && f.wireType === 2) {
+      graphFieldIdx = i;
+      break;
+    }
+  }
+  if (graphFieldIdx === -1) return modelBytes;
+
+  const graphField = modelFields[graphFieldIdx]!;
+  const graphFields = scanPbFields(modelBytes, graphField.payloadStart, graphField.payloadEnd);
+  if (!graphFields) return modelBytes;
+
+  // First pass: check idempotency and locate the 1D integral projection initializer
+  let projInitSlice: PbFieldSlice | null = null;
+  let projDim0 = 33;
+
+  for (let i = 0; i < graphFields.length; i++) {
+    const gf = graphFields[i];
+    if (!gf || gf.wireType !== 2) continue;
+
+    if (gf.fieldNumber === 5) {
+      // TensorProto initializer
+      const tf = scanPbFields(modelBytes, gf.payloadStart, gf.payloadEnd);
+      if (!tf) continue;
+      let initName = '';
+      let firstDim: number | null = null;
+      for (let j = 0; j < tf.length; j++) {
+        const f = tf[j];
+        if (!f) continue;
+        if (f.fieldNumber === 8 && f.wireType === 2) {
+          initName = decodePbString(modelBytes, f);
+        } else if (f.fieldNumber === 1 && firstDim === null) {
+          if (f.wireType === 0) {
+            firstDim = f.varintValue;
+          } else if (f.wireType === 2) {
+            const packed = readPbVarint(modelBytes, f.payloadStart, f.payloadEnd);
+            if (packed) firstDim = packed.value;
+          }
+        }
+      }
+      if (initName === GPU_PATCH_PROJ_2D_NAME) {
+        return modelBytes; // Already patched
+      }
+      if (initName === GPU_PATCH_PROJ_INIT) {
+        projInitSlice = gf;
+        if (firstDim !== null && firstDim > 0) {
+          projDim0 = firstDim;
+        }
+      }
+    } else if (gf.fieldNumber === 1) {
+      // NodeProto
+      const nf = scanPbFields(modelBytes, gf.payloadStart, gf.payloadEnd);
+      if (!nf) continue;
+      for (let j = 0; j < nf.length; j++) {
+        const f = nf[j];
+        if (f && f.fieldNumber === 3 && f.wireType === 2) {
+          if (decodePbString(modelBytes, f) === GPU_PATCH_GE_SLICE_NODE) {
+            return modelBytes; // Already patched
+          }
+        }
+      }
+    }
+  }
+
+  // Second pass: rebuild GraphProto fields with patched GatherElements & integral MatMuls
+  const newGraphChunks: Uint8Array[] = [];
+  let projInitChunkIdx = -1;
+  let unpatchedProjRefs = 0;
+  let patchedGather = false;
+  let patchedMatMuls = 0;
+
+  for (let i = 0; i < graphFields.length; i++) {
+    const gf = graphFields[i];
+    if (!gf) continue;
+
+    if (gf.fieldNumber !== 1 || gf.wireType !== 2) {
+      if (gf === projInitSlice) {
+        projInitChunkIdx = newGraphChunks.length;
+      }
+      newGraphChunks.push(modelBytes.subarray(gf.rawStart, gf.rawEnd));
+      continue;
+    }
+
+    const nf = scanPbFields(modelBytes, gf.payloadStart, gf.payloadEnd);
+    if (!nf) {
+      newGraphChunks.push(modelBytes.subarray(gf.rawStart, gf.rawEnd));
+      continue;
+    }
+
+    let nodeName = '';
+    let opType = '';
+    const inputs: string[] = [];
+    const outputs: string[] = [];
+    for (let j = 0; j < nf.length; j++) {
+      const f = nf[j];
+      if (!f || f.wireType !== 2) continue;
+      if (f.fieldNumber === 1) inputs.push(decodePbString(modelBytes, f));
+      else if (f.fieldNumber === 2) outputs.push(decodePbString(modelBytes, f));
+      else if (f.fieldNumber === 3) nodeName = decodePbString(modelBytes, f);
+      else if (f.fieldNumber === 4) opType = decodePbString(modelBytes, f);
+    }
+
+    // Patch 1: Slice input 0 of /model/decoder/GatherElements along axis 2 [0:1]
+    if (
+      opType === 'GatherElements' &&
+      nodeName === GPU_PATCH_GATHER_NODE &&
+      inputs.length >= 2 &&
+      inputs[0] !== GPU_PATCH_GE_SLICED_NAME
+    ) {
+      const origInput0 = inputs[0]!;
+      const sliceNode = encodeNodeProto(
+        GPU_PATCH_GE_SLICE_NODE,
+        'Slice',
+        [origInput0, GPU_PATCH_GE_STARTS_NAME, GPU_PATCH_GE_ENDS_NAME, GPU_PATCH_GE_AXES_NAME],
+        [GPU_PATCH_GE_SLICED_NAME],
+      );
+      newGraphChunks.push(encodePbLengthDelimitedField(1, sliceNode));
+
+      const rewrittenNodeChunks: Uint8Array[] = [];
+      let inputIdx = 0;
+      for (let j = 0; j < nf.length; j++) {
+        const f = nf[j];
+        if (!f) continue;
+        if (f.fieldNumber === 1 && f.wireType === 2) {
+          if (inputIdx === 0) {
+            rewrittenNodeChunks.push(encodePbStringField(1, GPU_PATCH_GE_SLICED_NAME));
+          } else {
+            rewrittenNodeChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+          }
+          inputIdx++;
+        } else {
+          rewrittenNodeChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+        }
+      }
+      newGraphChunks.push(encodePbLengthDelimitedField(1, concatUint8Arrays(rewrittenNodeChunks)));
+      patchedGather = true;
+      continue;
+    }
+
+    // Patch 2: Replace 1D RHS integral MatMul with 2D MatMul + Squeeze(axes=[-1])
+    if (
+      opType === 'MatMul' &&
+      projInitSlice !== null &&
+      inputs.length >= 2 &&
+      inputs[1] === GPU_PATCH_PROJ_INIT &&
+      outputs.length >= 1
+    ) {
+      const origOut = outputs[0]!;
+      const tmpOut = `${origOut}_2d`;
+
+      const rewrittenNodeChunks: Uint8Array[] = [];
+      let inputIdx = 0;
+      let outputIdx = 0;
+      for (let j = 0; j < nf.length; j++) {
+        const f = nf[j];
+        if (!f) continue;
+        if (f.fieldNumber === 1 && f.wireType === 2) {
+          if (inputIdx === 1) {
+            rewrittenNodeChunks.push(encodePbStringField(1, GPU_PATCH_PROJ_2D_NAME));
+          } else {
+            rewrittenNodeChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+          }
+          inputIdx++;
+        } else if (f.fieldNumber === 2 && f.wireType === 2) {
+          if (outputIdx === 0) {
+            rewrittenNodeChunks.push(encodePbStringField(2, tmpOut));
+          } else {
+            rewrittenNodeChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+          }
+          outputIdx++;
+        } else {
+          rewrittenNodeChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+        }
+      }
+      newGraphChunks.push(encodePbLengthDelimitedField(1, concatUint8Arrays(rewrittenNodeChunks)));
+
+      const squeezeNode = encodeNodeProto(
+        `${nodeName}_gpu_squeeze`,
+        'Squeeze',
+        [tmpOut, GPU_PATCH_SQUEEZE_AXES_NAME],
+        [origOut],
+      );
+      newGraphChunks.push(encodePbLengthDelimitedField(1, squeezeNode));
+      patchedMatMuls++;
+      continue;
+    }
+
+    if (inputs.includes(GPU_PATCH_PROJ_INIT)) {
+      unpatchedProjRefs++;
+    }
+    newGraphChunks.push(modelBytes.subarray(gf.rawStart, gf.rawEnd));
+  }
+
+  if (!patchedGather && patchedMatMuls === 0) {
+    return modelBytes;
+  }
+
+  // Drop the now-unused 1D initializer when all references were rewritten to _gpu_proj_2d
+  if (patchedMatMuls > 0 && unpatchedProjRefs === 0 && projInitChunkIdx !== -1) {
+    newGraphChunks[projInitChunkIdx] = new Uint8Array(0);
+  }
+
+  // Append new helper initializers (field 5 in GraphProto)
+  if (patchedGather) {
+    newGraphChunks.push(
+      encodePbLengthDelimitedField(5, encodeInt64TensorProto(GPU_PATCH_GE_STARTS_NAME, [0n])),
+    );
+    newGraphChunks.push(
+      encodePbLengthDelimitedField(5, encodeInt64TensorProto(GPU_PATCH_GE_ENDS_NAME, [1n])),
+    );
+    newGraphChunks.push(
+      encodePbLengthDelimitedField(5, encodeInt64TensorProto(GPU_PATCH_GE_AXES_NAME, [2n])),
+    );
+  }
+
+  if (patchedMatMuls > 0 && projInitSlice !== null) {
+    const origProjFields = scanPbFields(
+      modelBytes,
+      projInitSlice.payloadStart,
+      projInitSlice.payloadEnd,
+    );
+    if (origProjFields) {
+      const proj2dChunks: Uint8Array[] = [
+        encodePbVarintField(1, projDim0),
+        encodePbVarintField(1, 1),
+        encodePbStringField(8, GPU_PATCH_PROJ_2D_NAME),
+      ];
+      for (let j = 0; j < origProjFields.length; j++) {
+        const f = origProjFields[j];
+        if (!f || f.fieldNumber === 1 || f.fieldNumber === 8) continue;
+        proj2dChunks.push(modelBytes.subarray(f.rawStart, f.rawEnd));
+      }
+      newGraphChunks.push(encodePbLengthDelimitedField(5, concatUint8Arrays(proj2dChunks)));
+      newGraphChunks.push(
+        encodePbLengthDelimitedField(5, encodeInt64TensorProto(GPU_PATCH_SQUEEZE_AXES_NAME, [-1n])),
+      );
+    }
+  }
+
+  const newGraphPayload = concatUint8Arrays(newGraphChunks);
+  const newModelChunks: Uint8Array[] = [];
+  for (let i = 0; i < modelFields.length; i++) {
+    const mf = modelFields[i];
+    if (!mf) continue;
+    if (i === graphFieldIdx) {
+      newModelChunks.push(encodePbLengthDelimitedField(7, newGraphPayload));
+    } else {
+      newModelChunks.push(modelBytes.subarray(mf.rawStart, mf.rawEnd));
+    }
+  }
+  return concatUint8Arrays(newModelChunks);
+}
+
 /**
  * Production ONNX Runtime Web backend for DEIMv2-Wholebody34 360-degree head/body detection.
  */
@@ -825,12 +1337,14 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
     this.verifiedModelBytes = modelData;
     this.isIsolated = isolated;
 
-    // Execution provider ladder: WebGPU (with 1-shot kernel self-test) -> WASM-MT -> WASM-ST
+    // Execution provider ladder: WebGPU (in-memory GPU graph patch + 1-shot self-test) -> WASM-MT -> WASM-ST
     const webGpuAvailable = await this.hasWebGpuAdapter(nav);
     if (webGpuAvailable) {
       let gpuSession: ort.InferenceSession | null = null;
       try {
-        gpuSession = await ort.InferenceSession.create(modelData, {
+        // Patch ONLY in-memory AFTER SHA-256 verification; untouched modelData is kept for WASM fallback
+        const gpuModelData = patchDeimv2ForGpu(modelData);
+        gpuSession = await ort.InferenceSession.create(gpuModelData, {
           executionProviders: ['webgpu'],
           graphOptimizationLevel: 'all',
         });
@@ -985,6 +1499,7 @@ export class Deimv2OnnxDetector implements HeadDetectorBackend {
         for (let j = 0; j < tileDets.length; j++) {
           const td = tileDets[j];
           if (!td) continue;
+          if (!isTileCandidateValid(tile, td.x1, td.y1, td.x2, td.y2)) continue;
           combined.push(mapTileBoxToGlobal(td, tile));
         }
       }

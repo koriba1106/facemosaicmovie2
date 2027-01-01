@@ -1,3 +1,4 @@
+import * as ort from 'onnxruntime-web';
 import { describe, expect, it } from 'vitest';
 import {
   MOSAIC_DEFAULTS,
@@ -13,7 +14,9 @@ import {
   manualOverrideToMosaicMask,
   runBidirectionalPostProcessing,
   smoothTrackletWithEnvelopeClamp,
+  stitchAndConfirmTracklets,
   stitchTrackletsByScene,
+  summarizeTracklet,
 } from '../../src/cv/bidirectionalPost.ts';
 import {
   ByteTrackTracker,
@@ -34,8 +37,10 @@ import {
 import {
   computeBoxIoU,
   generateOverlapTiles2x2,
+  isTileCandidateValid,
   mapTileBoxToGlobal,
   parseDeimv2Output,
+  patchDeimv2ForGpu,
   synthesizeBodyPriors,
   weightedBoxesFusion,
 } from '../../src/cv/deimv2Detector.ts';
@@ -237,6 +242,127 @@ describe('DEIMv2-Wholebody34 Parser, 360-deg Head Fusion & Body Prior Rescue', (
     expect(computeBoxIoU(fused[0]!, globalTruth)).toBeGreaterThan(0.92);
     expect(fused[0]!.conf).toBeCloseTo(0.84, 4);
   });
+
+  it('guards 2x2 tile candidates against giant (>40%) and inner-border-clipped artifacts', () => {
+    const tiles = generateOverlapTiles2x2(0.15);
+    const topLeft = tiles[0]!; // x1=0, y1=0, x2=0.575, y2=0.575
+    const bottomRight = tiles[3]!; // x1=0.425, y1=0.425, x2=1, y2=1
+
+    // Small valid head inside tile interior -> KEPT
+    expect(isTileCandidateValid(topLeft, 0.25, 0.25, 0.35, 0.37)).toBe(true);
+    // Valid head touching OUTER frame edge (x1=0 on topLeft, x2=1 on bottomRight) -> KEPT
+    expect(isTileCandidateValid(topLeft, 0.005, 0.2, 0.1, 0.32)).toBe(true);
+    expect(isTileCandidateValid(bottomRight, 0.88, 0.4, 0.995, 0.52)).toBe(true);
+
+    // Giant cropped foreground (>40% tile width or height) -> REJECTED
+    expect(isTileCandidateValid(topLeft, 0.1, 0.1, 0.55, 0.3)).toBe(false);
+    expect(isTileCandidateValid(topLeft, 0.1, 0.1, 0.3, 0.55)).toBe(false);
+
+    // Inner-border clipped boxes -> REJECTED
+    expect(isTileCandidateValid(topLeft, 0.85, 0.3, 0.99, 0.42)).toBe(false); // touches right inner border (x2 < 1)
+    expect(isTileCandidateValid(topLeft, 0.3, 0.85, 0.42, 0.99)).toBe(false); // touches bottom inner border (y2 < 1)
+    expect(isTileCandidateValid(bottomRight, 0.01, 0.3, 0.12, 0.42)).toBe(false); // touches left inner border (x1 > 0)
+    expect(isTileCandidateValid(bottomRight, 0.3, 0.01, 0.42, 0.12)).toBe(false); // touches top inner border (y1 > 0)
+  });
+
+  it('rejects extreme non-head aspect ratios (wall pipes / horizontal bars) in parseDeimv2Output', () => {
+    const rows = new Float32Array([
+      // Normal square-ish head (w=60, h=70, ratio=0.857) -> KEPT
+      100, 100, 160, 170, 0.82, WHOLEBODY34_CLASSES.HEAD,
+      // Narrow vertical wall pipe (w=12, h=120, ratio=0.10 < 0.35) -> REJECTED
+      200, 100, 212, 220, 0.78, WHOLEBODY34_CLASSES.HEAD,
+      // Wide horizontal bar (w=200, h=40, ratio=5.0 > 2.8) -> REJECTED
+      300, 200, 500, 240, 0.75, WHOLEBODY34_CLASSES.FACE,
+      // Tall narrow standing BODY (w=60, h=240, ratio=0.25) -> body_prior STILL ALLOWED
+      450, 250, 510, 490, 0.86, WHOLEBODY34_CLASSES.BODY,
+    ]);
+
+    const dets = parseDeimv2Output(
+      { output0: { data: rows, dims: [1, 4, 6] } },
+      { inputWidth: 640, inputHeight: 640 },
+    );
+
+    expect(dets.filter((d) => d.source === 'head')).toHaveLength(1);
+    expect(dets.filter((d) => d.source === 'face')).toHaveLength(0);
+    expect(dets.filter((d) => d.source === 'body_prior')).toHaveLength(1);
+  });
+
+  it('patches real deimv2_wholebody34_n.onnx in-memory for WebGPU and preserves exact inference output', async () => {
+    interface NodeFsPromises {
+      readFile(path: URL): Promise<Uint8Array>;
+    }
+    const fsSpec = 'node:fs/promises';
+    const fsMod = (await import(/* @vite-ignore */ fsSpec)) as NodeFsPromises;
+    const modelUrl = new URL('../../public/assets/models/deimv2_wholebody34_n.onnx', import.meta.url);
+    const origBytes = new Uint8Array(await fsMod.readFile(modelUrl));
+
+    const patchedBytes = patchDeimv2ForGpu(origBytes);
+    expect(patchedBytes.byteLength).toBeGreaterThan(origBytes.byteLength);
+    // Idempotency: patching an already-patched graph is a no-op
+    const doublePatched = patchDeimv2ForGpu(patchedBytes);
+    expect(doublePatched.byteLength).toBe(patchedBytes.byteLength);
+
+    // Run both original and patched models in onnxruntime-web WASM on identical deterministic input
+    const inputData = new Float32Array(1 * 3 * 640 * 640);
+    for (let i = 0; i < inputData.length; i += 97) {
+      inputData[i] = ((i * 31) % 255) / 255;
+    }
+
+    const origSession = await ort.InferenceSession.create(origBytes, {
+      executionProviders: ['wasm'],
+    });
+    const patchedSession = await ort.InferenceSession.create(patchedBytes, {
+      executionProviders: ['wasm'],
+    });
+
+    try {
+      const feedOrig = { images: new ort.Tensor('float32', inputData, [1, 3, 640, 640]) };
+      const feedPatched = { images: new ort.Tensor('float32', inputData, [1, 3, 640, 640]) };
+      const outOrig = await origSession.run(feedOrig);
+      const outPatched = await patchedSession.run(feedPatched);
+
+      const tOrig = outOrig['output0'] as ort.Tensor;
+      const tPatched = outPatched['output0'] as ort.Tensor;
+      expect(tPatched.dims).toEqual(tOrig.dims);
+
+      const dOrig = tOrig.data as Float32Array;
+      const dPatched = tPatched.data as Float32Array;
+      expect(dPatched.length).toBe(dOrig.length);
+
+      // Top detections must match within floating-point rounding (< 1e-4)
+      let maxTopDiff = 0;
+      for (let r = 0; r < 20; r++) {
+        for (let c = 0; c < 6; c++) {
+          const diff = Math.abs((dOrig[r * 6 + c] ?? 0) - (dPatched[r * 6 + c] ?? 0));
+          if (diff > maxTopDiff) maxTopDiff = diff;
+        }
+      }
+      expect(maxTopDiff).toBeLessThan(1e-4);
+
+      const parsedOrig = parseDeimv2Output(
+        { output0: { data: dOrig, dims: tOrig.dims } },
+        { inputWidth: 640, inputHeight: 640 },
+      );
+      const parsedPatched = parseDeimv2Output(
+        { output0: { data: dPatched, dims: tPatched.dims } },
+        { inputWidth: 640, inputHeight: 640 },
+      );
+      expect(parsedPatched.length).toBe(parsedOrig.length);
+      for (let i = 0; i < parsedOrig.length; i++) {
+        expect(parsedPatched[i]!.source).toBe(parsedOrig[i]!.source);
+        expect(parsedPatched[i]!.conf).toBeCloseTo(parsedOrig[i]!.conf, 4);
+        expect(computeBoxIoU(parsedPatched[i]!, parsedOrig[i]!)).toBeGreaterThan(0.999);
+      }
+
+      tOrig.dispose();
+      tPatched.dispose();
+      feedOrig.images.dispose();
+      feedPatched.images.dispose();
+    } finally {
+      await origSession.release();
+      await patchedSession.release();
+    }
+  }, 30_000);
 });
 
 describe('CMC Optical Flow, Color Histograms & Scene Cut Detection', () => {
@@ -714,6 +840,8 @@ describe('Bidirectional Post-Processing: Stitching, Hermite Interpolation, Pre/P
         sceneId: 1,
         observations: [
           { frameIndex: 5, ptsUs: timestamps[5]!, cx: 0.25, cy: 0.5, w: 0.08, h: 0.08, vx: 0, vy: 0, conf: 0.3, source: 'detected' },
+          { frameIndex: 6, ptsUs: timestamps[6]!, cx: 0.25, cy: 0.5, w: 0.08, h: 0.08, vx: 0, vy: 0, conf: 0.55, source: 'detected' },
+          { frameIndex: 7, ptsUs: timestamps[7]!, cx: 0.25, cy: 0.5, w: 0.08, h: 0.08, vx: 0, vy: 0, conf: 0.55, source: 'detected' },
         ],
       },
     ];
@@ -792,6 +920,176 @@ describe('Bidirectional Post-Processing: Stitching, Hermite Interpolation, Pre/P
 
     const directUncertain = extractUncertainMoments(tracklets, timestamps, [5], 'standard');
     expect(directUncertain.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('applies stitchAndConfirmTracklets confirmation gate and summarizes suspicious flags cleanly', () => {
+    const mkObs = (
+      f: number,
+      cx: number,
+      conf: number,
+      source: TrackObservation['source'] = 'detected',
+      w = 0.06,
+    ): TrackObservation => ({
+      frameIndex: f,
+      ptsUs: f * 33_333,
+      cx,
+      cy: 0.5,
+      w,
+      h: 0.08,
+      vx: 0,
+      vy: 0,
+      conf,
+      source,
+    });
+
+    // 1. Flickering climbing-hold false positive: 4 hits, meanConf = 0.25 (< 0.40), peakConf = 0.30 (< 0.85) -> DROPPED
+    const climbingHold: Tracklet = {
+      id: 10,
+      sceneId: 0,
+      observations: [mkObs(0, 0.1, 0.22), mkObs(1, 0.1, 0.24), mkObs(2, 0.1, 0.3), mkObs(3, 0.1, 0.24)],
+    };
+    // 2. Real multi-frame head: 6 hits, meanConf = 0.72 -> KEPT, not suspicious
+    const realHead: Tracklet = {
+      id: 11,
+      sceneId: 0,
+      observations: [0, 1, 2, 3, 4, 5].map((f) => mkObs(f, 0.5, 0.72)),
+    };
+    // 3. 1-frame high-peak cameo: 1 hit, peakConf = 0.91 (>= 0.85) -> KEPT (privacy-first)
+    const cameoHead: Tracklet = {
+      id: 12,
+      sceneId: 0,
+      observations: [mkObs(10, 0.8, 0.91)],
+    };
+    // 4. Body-prior-only track -> flags '体の推定のみ'
+    const bodyOnlySummary = summarizeTracklet({
+      id: 13,
+      sceneId: 0,
+      observations: [0, 1, 2].map((f) => mkObs(f, 0.4, 0.2, 'body_prior', 0.5)),
+    });
+    expect(bodyOnlySummary.suspicious).toBe(true);
+    expect(bodyOnlySummary.flags).toContain('体の推定のみ');
+    expect(bodyOnlySummary.flags).toContain('巨大な枠');
+    expect(bodyOnlySummary.flags).toContain('短時間');
+    expect(bodyOnlySummary.flags).toContain('信頼度が低い');
+
+    const { confirmed, dropped } = stitchAndConfirmTracklets([climbingHold, realHead, cameoHead]);
+    expect(confirmed.map((t) => t.id)).toEqual([11, 12]);
+    expect(dropped.map((d) => d.trackId)).toEqual([10]);
+    expect(summarizeTracklet(realHead).suspicious).toBe(false);
+  });
+
+  it('excludes a moving track across ALL frames when followTrack: true override matches at one timestamp', () => {
+    const timestamps = Array.from({ length: 12 }, (_, f) => f * 100_000); // 0.0s .. 1.1s
+    const movingTrack: Tracklet = {
+      id: 21,
+      sceneId: 0,
+      observations: timestamps.map((ptsUs, f) => ({
+        frameIndex: f,
+        ptsUs,
+        cx: 0.15 + f * 0.06, // moves from x=0.15 to x=0.81
+        cy: 0.5,
+        w: 0.06,
+        h: 0.08,
+        vx: 0.6,
+        vy: 0,
+        conf: 0.88,
+        source: 'detected',
+      })),
+    };
+    const bystanderTrack: Tracklet = {
+      id: 22,
+      sceneId: 0,
+      observations: timestamps.map((ptsUs, f) => ({
+        frameIndex: f,
+        ptsUs,
+        cx: 0.85,
+        cy: 0.2,
+        w: 0.06,
+        h: 0.08,
+        vx: 0,
+        vy: 0,
+        conf: 0.88,
+        source: 'detected',
+      })),
+    };
+
+    // User clicks exclude at t=0.2s (frame 2, cx=0.27) with followTrack: true
+    const followOverride: ManualOverride = {
+      id: 'ov-follow',
+      action: 'exclude',
+      startSec: 0.15,
+      endSec: 0.25,
+      box: { x1: 0.22, y1: 0.44, x2: 0.32, y2: 0.56 },
+      followTrack: true,
+    };
+
+    const res = runBidirectionalPostProcessing({
+      tracklets: [movingTrack, bystanderTrack],
+      frameTimestampsUs: timestamps,
+      settings: DEFAULT_SETTINGS,
+      manualOverrides: [followOverride],
+    });
+
+    // Moving track 21 must be completely removed across ALL frames (including f=0 and f=11!)
+    expect(res.stitchedTracklets.map((t) => t.id)).toEqual([22]);
+    expect(res.droppedTracklets.map((d) => d.trackId)).toEqual([21]);
+    for (let f = 0; f < timestamps.length; f++) {
+      const masks = res.masksByFrame.get(f) ?? [];
+      expect(masks.every((m) => m.trackId === 22)).toBe(true);
+    }
+
+    // Also verify prepared + excludedTrackIds filters Track Review exclusions directly
+    const reviewFiltered = runBidirectionalPostProcessing({
+      tracklets: [movingTrack, bystanderTrack],
+      frameTimestampsUs: timestamps,
+      settings: DEFAULT_SETTINGS,
+      prepared: true,
+      excludedTrackIds: new Set([22]),
+    });
+    expect(reviewFiltered.stitchedTracklets.map((t) => t.id)).toEqual([21]);
+  });
+
+  it('caps One-Euro whip-pan jumps, 1.45x containment, and 0.5x velocity blur to prevent giant ovals', () => {
+    // Abrupt whip-pan jump from cx=0.15 to cx=0.75 across consecutive frames
+    const whipTrack: Tracklet = {
+      id: 30,
+      sceneId: 0,
+      observations: [
+        { frameIndex: 0, ptsUs: 0, cx: 0.15, cy: 0.5, w: 0.06, h: 0.08, vx: 0, vy: 0, conf: 0.9, source: 'detected' },
+        { frameIndex: 1, ptsUs: 33_333, cx: 0.15, cy: 0.5, w: 0.06, h: 0.08, vx: 0, vy: 0, conf: 0.9, source: 'detected' },
+        { frameIndex: 2, ptsUs: 66_666, cx: 0.75, cy: 0.5, w: 0.06, h: 0.08, vx: 0, vy: 0, conf: 0.9, source: 'detected' },
+        { frameIndex: 3, ptsUs: 100_000, cx: 0.78, cy: 0.5, w: 0.06, h: 0.08, vx: 0, vy: 0, conf: 0.9, source: 'detected' },
+      ],
+    };
+
+    const smoothed = smoothTrackletWithEnvelopeClamp(whipTrack);
+    for (let i = 0; i < whipTrack.observations.length; i++) {
+      const orig = whipTrack.observations[i]!;
+      const sm = smoothed.observations[i]!;
+      // Jump snap & 1.45x cap must prevent a 0.66-wide giant oval on frame 2!
+      expect(sm.w).toBeLessThanOrEqual(orig.w * TRACKING_CONFIG.ONE_EURO_MAX_CONTAINMENT_MULTIPLIER + 1e-6);
+      expect(sm.h).toBeLessThanOrEqual(orig.h * TRACKING_CONFIG.ONE_EURO_MAX_CONTAINMENT_MULTIPLIER + 1e-6);
+      // Strict containment invariant still holds!
+      expect(sm.cx - 0.5 * sm.w).toBeLessThanOrEqual(orig.cx - 0.5 * orig.w + 1e-6);
+      expect(sm.cx + 0.5 * sm.w).toBeGreaterThanOrEqual(orig.cx + 0.5 * orig.w - 1e-6);
+    }
+
+    // Extreme outlier velocity must be capped at 0.5x box width/height
+    const extremeVelObs: TrackObservation = {
+      frameIndex: 0,
+      ptsUs: 0,
+      cx: 0.5,
+      cy: 0.5,
+      w: 0.06,
+      h: 0.08,
+      vx: 20.0,
+      vy: -20.0,
+      conf: 0.9,
+      source: 'detected',
+    };
+    const blurCapped = applyMotionBlurExpansion(extremeVelObs, 0.025);
+    expect(blurCapped.w).toBeCloseTo(0.06 * 1.5, 6);
+    expect(blurCapped.h).toBeCloseTo(0.08 * 1.5, 6);
   });
 });
 

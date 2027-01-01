@@ -23,6 +23,8 @@ import { CHECKPOINT_CONFIG, MEDIA_LIMITS } from '../config/constants';
 import {
   extractTimelineFromRecords,
   runBidirectionalPostProcessing,
+  stitchAndConfirmTracklets,
+  summarizeTracklet,
 } from '../cv/bidirectionalPost';
 import { ByteTrackTracker } from '../cv/byteTrack';
 import {
@@ -46,6 +48,7 @@ import type {
   MosaicSettings,
   ProcessingProgress,
   SensitivityMode,
+  TrackSummary,
   Tracklet,
   UncertainMoment,
   VideoEngineTier,
@@ -94,6 +97,7 @@ export interface PipelineRunParams {
   signal?: AbortSignal;
   onProgress?: (progress: ProcessingProgress) => void;
   onCheckpoint?: (event: PipelineCheckpointEvent) => void;
+  onReviewTracks?: (summaries: TrackSummary[]) => Promise<Set<number> | null>;
   wakeLockActive?: boolean;
 }
 
@@ -114,6 +118,9 @@ const MAX_ENCODER_QUEUE_SIZE = 6;
 const ANALYSIS_MAX_EDGE_PX = 640;
 const PREVIEW_MAX_EDGE_PX = 1280;
 const THUMB_MAX_EDGE_PX = 240;
+const TRACK_REVIEW_THUMB_MAX_COUNT = 32;
+const TRACK_REVIEW_DECODE_MAX_EDGE_PX = 960;
+const TRACK_REVIEW_CROP_MAX_EDGE_PX = 200;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -666,6 +673,12 @@ async function resolveAudioPlan(
   };
 }
 
+/**
+ * Reuses Pass 1 analysis cache whenever detection inputs match.
+ * Note: track confirmation thresholds (`minTrackHits`, `minTrackMeanConf`,
+ * `strongTrackPeakConf`), `reviewTracksBeforeExport`, mosaic appearance sliders,
+ * and `manualOverrides` do NOT invalidate `pass1Cache`, allowing instant Pass 2 re-export.
+ */
 function canReusePass1Cache(
   cache: Pass1AnalysisCache | null | undefined,
   file: File,
@@ -679,6 +692,190 @@ function canReusePass1Cache(
     cache.trimToMaxDuration === settings.trimToMaxDuration &&
     cache.frameRecords.length > 0
   );
+}
+
+function clampUnit(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function cropTrackPeakThumbnailDataUrl(
+  frameCanvas: HTMLCanvasElement | OffscreenCanvas,
+  summary: TrackSummary,
+): string {
+  if (typeof document === 'undefined') {
+    return '';
+  }
+  const fw = frameCanvas.width;
+  const fh = frameCanvas.height;
+  if (fw <= 0 || fh <= 0) {
+    return '';
+  }
+
+  const x1 = clampUnit(Math.min(summary.peakBox.x1, summary.peakBox.x2)) * fw;
+  const y1 = clampUnit(Math.min(summary.peakBox.y1, summary.peakBox.y2)) * fh;
+  const x2 = clampUnit(Math.max(summary.peakBox.x1, summary.peakBox.x2)) * fw;
+  const y2 = clampUnit(Math.max(summary.peakBox.y1, summary.peakBox.y2)) * fh;
+
+  const bw = Math.max(4, x2 - x1);
+  const bh = Math.max(4, y2 - y1);
+  const cx = (x1 + x2) * 0.5;
+  const cy = (y1 + y2) * 0.5;
+
+  // Compute a padded ~2.2x 4:3/square crop around the detected target, clamped to frame bounds
+  const minContext = Math.min(fw, fh) * 0.14;
+  const padW = Math.max(bw * 2.2, bh * 2.2 * (4 / 3), minContext * (4 / 3));
+  const cropW = Math.min(fw, padW);
+  const padH = Math.max(bh * 2.2, cropW * (3 / 4), minContext);
+  const cropH = Math.min(fh, padH);
+
+  const sx = Math.max(0, Math.min(fw - cropW, cx - cropW * 0.5));
+  const sy = Math.max(0, Math.min(fh - cropH, cy - cropH * 0.5));
+
+  const scale = Math.min(1, TRACK_REVIEW_CROP_MAX_EDGE_PX / Math.max(cropW, cropH));
+  const outW = Math.max(24, Math.round(cropW * scale));
+  const outH = Math.max(24, Math.round(cropH * scale));
+
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = outW;
+  thumbCanvas.height = outH;
+  const ctx = thumbCanvas.getContext('2d');
+  if (!ctx) {
+    return '';
+  }
+
+  ctx.drawImage(frameCanvas as CanvasImageSource, sx, sy, cropW, cropH, 0, 0, outW, outH);
+
+  // Draw crisp thin amber (suspicious) or blue (confirmed) highlight box around the detected target
+  const rx = ((x1 - sx) / cropW) * outW;
+  const ry = ((y1 - sy) / cropH) * outH;
+  const rw = Math.max(2, (bw / cropW) * outW);
+  const rh = Math.max(2, (bh / cropH) * outH);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(rx, ry, rw, rh);
+  ctx.strokeStyle = summary.suspicious ? '#f59e0b' : '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rx, ry, rw, rh);
+  ctx.restore();
+
+  try {
+    return thumbCanvas.toDataURL('image/jpeg', 0.78);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Decodes each track's peak-confidence frame in a single monotonic pass (up to 32 tracks),
+ * crops a ~2.2x padded thumbnail with highlight box, and attaches `thumbnailDataUrl`.
+ */
+async function attachTrackPeakThumbnails(
+  file: File,
+  meta: VideoMetadataSummary,
+  summaries: TrackSummary[],
+  signal?: AbortSignal,
+): Promise<void> {
+  if (typeof document === 'undefined' || summaries.length === 0) {
+    return;
+  }
+
+  const targets = summaries.slice(0, TRACK_REVIEW_THUMB_MAX_COUNT);
+  const maxTime = Math.max(0, Math.min(meta.durationSec, MEDIA_LIMITS.MAX_DURATION_SEC) - 0.05);
+
+  // Group targets by unique quantized timestamp so each video packet is decoded at most once
+  const byTimestamp = new Map<number, TrackSummary[]>();
+  for (const summary of targets) {
+    const clamped = Math.max(0, Math.min(maxTime, summary.peakTimeSec));
+    const key = Number(clamped.toFixed(3));
+    const list = byTimestamp.get(key);
+    if (list) {
+      list.push(summary);
+    } else {
+      byTimestamp.set(key, [summary]);
+    }
+  }
+
+  const uniqueTimes = Array.from(byTimestamp.keys()).sort((a, b) => a - b);
+  if (uniqueTimes.length === 0) {
+    return;
+  }
+
+  const { width: decodeW, height: decodeH } = fitWithinEdge(
+    meta.displayWidth,
+    meta.displayHeight,
+    TRACK_REVIEW_DECODE_MAX_EDGE_PX,
+  );
+
+  // Primary path: Mediabunny CanvasSink monotonic batch decode
+  const input = createMediabunnyInput(file);
+  let attachedCount = 0;
+  try {
+    const videoTrack = await input.getPrimaryVideoTrack();
+    if (videoTrack && (await videoTrack.canDecode())) {
+      const sink = new CanvasSink(videoTrack, {
+        width: decodeW,
+        height: decodeH,
+        fit: 'fill',
+        poolSize: 2,
+      });
+
+      let idx = 0;
+      for await (const wrapped of sink.canvasesAtTimestamps(uniqueTimes)) {
+        throwIfAborted(signal);
+        const ts = uniqueTimes[idx];
+        idx++;
+        if (!wrapped || ts === undefined) continue;
+        const group = byTimestamp.get(ts);
+        if (!group) continue;
+
+        for (const summary of group) {
+          const dataUrl = cropTrackPeakThumbnailDataUrl(wrapped.canvas, summary);
+          if (dataUrl) {
+            summary.thumbnailDataUrl = dataUrl;
+            attachedCount++;
+          }
+        }
+      }
+      if (attachedCount > 0) {
+        return;
+      }
+    }
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    // Fall through to <video> seek fallback
+  } finally {
+    input.dispose();
+  }
+
+  // Fallback path: HTMLVideoElement seeking
+  const { video, cleanup } = await createVideoElementForFile(file);
+  try {
+    const { canvas, ctx } = createCanvas2d(decodeW, decodeH);
+    for (const ts of uniqueTimes) {
+      throwIfAborted(signal);
+      const group = byTimestamp.get(ts);
+      if (!group) continue;
+      await seekVideoElement(video, ts);
+      ctx.drawImage(video, 0, 0, decodeW, decodeH);
+      for (const summary of group) {
+        const dataUrl = cropTrackPeakThumbnailDataUrl(canvas, summary);
+        if (dataUrl) {
+          summary.thumbnailDataUrl = dataUrl;
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    // Best-effort thumbnail generation: review modal still functions without thumbnails
+  } finally {
+    cleanup();
+  }
 }
 
 interface Pass1ExecutionResult {
@@ -1087,11 +1284,11 @@ export async function runFullAutoMosaicPipeline(
 
   throwIfAborted(signal);
 
-  // ---------------- PASS 1.5: GLOBAL BIDIRECTIONAL POST-PROCESSING ----------------
+  // ---------------- PASS 1.5: TRACK CONFIRMATION, REVIEW & BIDIRECTIONAL POST ----------------
   onProgress?.({
     stage: 'bidirectional_track',
     overallPct: 48,
-    stagePct: 50,
+    stagePct: 40,
     currentFrame: pass1Cache.totalFrames,
     totalFrames: pass1Cache.totalFrames,
     completedSegments: totalSegments,
@@ -1105,9 +1302,60 @@ export async function runFullAutoMosaicPipeline(
     statusNote: '前後フレームの軌跡補間と漏れ防止パディングを計算しています…',
   });
 
+  const { confirmed } = stitchAndConfirmTracklets(pass1Cache.tracklets, {
+    minTrackHits: settings.minTrackHits,
+    minTrackMeanConf: settings.minTrackMeanConf,
+    strongTrackPeakConf: settings.strongTrackPeakConf,
+    manualOverrides,
+  });
+
+  let excludedTrackIds: Set<number> = new Set();
+
+  if (params.onReviewTracks && settings.reviewTracksBeforeExport !== false && confirmed.length > 0) {
+    onProgress?.({
+      stage: 'bidirectional_track',
+      overallPct: 49,
+      stagePct: 75,
+      currentFrame: pass1Cache.totalFrames,
+      totalFrames: pass1Cache.totalFrames,
+      completedSegments: totalSegments,
+      totalSegments,
+      etaSec: null,
+      fps: 0,
+      inferenceTier,
+      videoTier,
+      backgroundHidden: isDocumentHidden(),
+      wakeLockActive: Boolean(params.wakeLockActive),
+      statusNote: '検出対象の確認画面を準備しています…',
+    });
+
+    const summaries: TrackSummary[] = confirmed.map((tracklet: Tracklet) =>
+      summarizeTracklet(tracklet),
+    );
+    summaries.sort((a: TrackSummary, b: TrackSummary) => {
+      if (a.suspicious !== b.suspicious) {
+        return a.suspicious ? -1 : 1;
+      }
+      return a.meanConf - b.meanConf;
+    });
+
+    await attachTrackPeakThumbnails(file, meta, summaries, signal);
+    throwIfAborted(signal);
+
+    const reviewResult = await params.onReviewTracks(summaries);
+    if (reviewResult === null) {
+      throw new AppError('ERR_CANCELLED', { recoverable: true });
+    }
+    excludedTrackIds = reviewResult;
+  }
+
+  throwIfAborted(signal);
+
   const timeline = extractTimelineFromRecords(pass1Cache.frameRecords);
   const postResult = runBidirectionalPostProcessing({
-    tracklets: pass1Cache.tracklets,
+    tracklets: confirmed,
+    prepared: true,
+    excludedTrackIds,
     frameTimestampsUs: timeline.frameTimestampsUs,
     frameSceneIds: timeline.frameSceneIds,
     sceneCutFrames: timeline.sceneCutFrames,

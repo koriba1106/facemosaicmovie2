@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Eye,
   Loader2,
+  MinusSquare,
   PlusSquare,
   RotateCcw,
   SlidersHorizontal,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   MOSAIC_DEFAULTS,
+  TRACKING_CONFIG,
   coarsenessToBlocksAcrossHead,
   computeEffectiveTilePx,
 } from '../config/constants';
@@ -175,9 +177,10 @@ function ScenePreviewCard({
 }: ScenePreviewCardProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isPeeking, setIsPeeking] = useState(false);
-  const [isDrawMode, setIsDrawMode] = useState(false);
+  const [drawMode, setDrawMode] = useState<'none' | 'add' | 'exclude'>('none');
   const [draftBox, setDraftBox] = useState<NormalizedBox | null>(null);
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const isDrawMode = drawMode !== 'none';
 
   // 60fps preview rendering via WebGL2 / Canvas2D renderer
   useEffect(() => {
@@ -207,7 +210,7 @@ function ScenePreviewCard({
     };
   }, [scene, settings, isPeeking, manualOverrides]);
 
-  const activeOverridesForScene = useMemo(
+  const activeAddsForScene = useMemo(
     () =>
       manualOverrides.filter(
         (ov) => ov.action === 'add' && scene.timeSec >= ov.startSec && scene.timeSec <= ov.endSec,
@@ -215,7 +218,16 @@ function ScenePreviewCard({
     [manualOverrides, scene.timeSec],
   );
 
-  const detectedCount = scene.detections.length + activeOverridesForScene.length;
+  const activeExcludesForScene = useMemo(
+    () =>
+      manualOverrides.filter(
+        (ov) =>
+          ov.action === 'exclude' && scene.timeSec >= ov.startSec && scene.timeSec <= ov.endSec,
+      ),
+    [manualOverrides, scene.timeSec],
+  );
+
+  const detectedCount = scene.detections.length + activeAddsForScene.length;
 
   const effectiveTileSummary = useMemo(() => {
     if (settings.style === 'solid_mask') {
@@ -226,7 +238,7 @@ function ScenePreviewCard({
       const w = (d.x2 - d.x1) * meta.displayWidth;
       if (w > 0) widths.push(w);
     }
-    for (const ov of activeOverridesForScene) {
+    for (const ov of activeAddsForScene) {
       const w = (ov.box.x2 - ov.box.x1) * meta.displayWidth;
       if (w > 0) widths.push(w);
     }
@@ -244,7 +256,7 @@ function ScenePreviewCard({
     return `タイル目安: ${tilePx}px`;
   }, [
     scene.detections,
-    activeOverridesForScene,
+    activeAddsForScene,
     meta.displayWidth,
     meta.displayHeight,
     settings.coarseness,
@@ -299,15 +311,27 @@ function ScenePreviewCard({
     if (x2 - x1 >= 0.02 && y2 - y1 >= 0.02) {
       const startSec = Number(Math.max(0, scene.timeSec - 3).toFixed(2));
       const endSec = Number(Math.min(effectiveDurationSec, scene.timeSec + 3).toFixed(2));
-      const id = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      onAddManualOverride({
-        id,
-        action: 'add',
-        startSec,
-        endSec,
-        box: { x1, y1, x2, y2 },
-      });
-      setIsDrawMode(false);
+      const mode = drawMode;
+      const id = `${mode}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      if (mode === 'exclude') {
+        onAddManualOverride({
+          id,
+          action: 'exclude',
+          followTrack: true,
+          startSec,
+          endSec,
+          box: { x1, y1, x2, y2 },
+        });
+      } else {
+        onAddManualOverride({
+          id,
+          action: 'add',
+          startSec,
+          endSec,
+          box: { x1, y1, x2, y2 },
+        });
+      }
+      setDrawMode('none');
     }
   };
 
@@ -378,8 +402,12 @@ function ScenePreviewCard({
                 y={draftBox.y1 * 100}
                 width={Math.max(0.5, (draftBox.x2 - draftBox.x1) * 100)}
                 height={Math.max(0.5, (draftBox.y2 - draftBox.y1) * 100)}
-                fill="rgba(37, 99, 235, 0.2)"
-                stroke="#60a5fa"
+                fill={
+                  drawMode === 'exclude'
+                    ? 'rgba(217, 119, 6, 0.22)'
+                    : 'rgba(37, 99, 235, 0.2)'
+                }
+                stroke={drawMode === 'exclude' ? '#f59e0b' : '#60a5fa'}
                 strokeWidth="0.9"
                 strokeDasharray="2.5 1.8"
                 vectorEffect="non-scaling-stroke"
@@ -396,9 +424,14 @@ function ScenePreviewCard({
         )}
 
         {/* Draw Mode Guidance Badge */}
-        {isDrawMode && (
+        {drawMode === 'add' && (
           <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white">
             隠したい場所をドラッグで囲ってください
+          </div>
+        )}
+        {drawMode === 'exclude' && (
+          <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white">
+            誤検出を除外する場所をドラッグで囲ってください
           </div>
         )}
 
@@ -464,16 +497,30 @@ function ScenePreviewCard({
 
         <button
           type="button"
-          onClick={() => setIsDrawMode((prev) => !prev)}
-          aria-pressed={isDrawMode}
+          onClick={() => setDrawMode((prev) => (prev === 'add' ? 'none' : 'add'))}
+          aria-pressed={drawMode === 'add'}
           className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-950 ${
-            isDrawMode
+            drawMode === 'add'
               ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
               : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
           }`}
         >
           <PlusSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{isDrawMode ? '追加を終了' : '枠を追加'}</span>
+          <span>{drawMode === 'add' ? '追加を終了' : '枠を追加'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDrawMode((prev) => (prev === 'exclude' ? 'none' : 'exclude'))}
+          aria-pressed={drawMode === 'exclude'}
+          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-950 ${
+            drawMode === 'exclude'
+              ? 'border-amber-600 bg-amber-600 text-white hover:bg-amber-700'
+              : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
+          }`}
+        >
+          <MinusSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{drawMode === 'exclude' ? '除外を終了' : '除外枠を追加'}</span>
         </button>
       </div>
 
@@ -492,11 +539,18 @@ function ScenePreviewCard({
           </strong>{' '}
           / {effectiveTileSummary}
         </span>
-        {activeOverridesForScene.length > 0 && (
-          <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            手動枠 {activeOverridesForScene.length}
-          </span>
-        )}
+        <div className="flex items-center gap-1">
+          {activeAddsForScene.length > 0 && (
+            <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+              手動枠 {activeAddsForScene.length}
+            </span>
+          )}
+          {activeExcludesForScene.length > 0 && (
+            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+              除外枠 {activeExcludesForScene.length}
+            </span>
+          )}
+        </div>
       </div>
     </article>
   );
@@ -822,45 +876,64 @@ export function DualSceneTuner({
             />
           )}
 
-          {/* Added Manual Overrides Chip List */}
+          {/* Added & Excluded Manual Overrides Chip List */}
           {manualOverrides.length > 0 && (
             <div className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs">
                 <span className="font-semibold text-neutral-900 dark:text-neutral-100">
-                  手動で追加した枠（{manualOverrides.length}件）
+                  手動枠・除外枠（{manualOverrides.length}件）
                 </span>
                 <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                  適用範囲を「前後3秒」または「動画全体」から選べます
+                  除外枠はカメラが動いても同じ対象を追従して除外します
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {manualOverrides.map((ov, idx) => {
+                  const isExclude = ov.action === 'exclude';
                   const isFull =
                     ov.startSec <= 0.05 && ov.endSec >= Math.max(0, effectiveDurationSec - 0.1);
                   return (
                     <div
                       key={ov.id}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-950"
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
+                        isExclude
+                          ? 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/60'
+                          : 'border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-950'
+                      }`}
                     >
-                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                        枠 {idx + 1}
-                      </span>
-                      <span className="tabular-nums text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {isFull
-                          ? '動画全体'
-                          : `${formatTimeSec(ov.startSec)}〜${formatTimeSec(ov.endSec)}`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onToggleOverrideScope(ov.id, !isFull)}
-                        className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                      <span
+                        className={`font-semibold ${
+                          isExclude
+                            ? 'text-amber-900 dark:text-amber-200'
+                            : 'text-neutral-800 dark:text-neutral-200'
+                        }`}
                       >
-                        {isFull ? '前後3秒に戻す' : '動画全体に適用'}
-                      </button>
+                        {isExclude
+                          ? ov.followTrack
+                            ? `除外（追従） #${idx + 1}`
+                            : `除外 #${idx + 1}`
+                          : `枠 ${idx + 1}`}
+                      </span>
+                      <span className="tabular-nums text-[11px] text-neutral-600 dark:text-neutral-400">
+                        {isExclude && ov.followTrack
+                          ? `${formatTimeSec((ov.startSec + ov.endSec) * 0.5)} 付近の対象`
+                          : isFull
+                            ? '動画全体'
+                            : `${formatTimeSec(ov.startSec)}〜${formatTimeSec(ov.endSec)}`}
+                      </span>
+                      {!isExclude && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleOverrideScope(ov.id, !isFull)}
+                          className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                        >
+                          {isFull ? '前後3秒に戻す' : '動画全体に適用'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onRemoveManualOverride(ov.id)}
-                        aria-label={`手動枠${idx + 1}を削除`}
+                        aria-label={`${isExclude ? '除外枠' : '手動枠'}${idx + 1}を削除`}
                         className="inline-flex h-7 w-7 items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1128,6 +1201,70 @@ export function DualSceneTuner({
 
             {advancedOpen && (
               <div className="space-y-3 border-t border-neutral-200 p-3 text-xs dark:border-neutral-800">
+                {/* Pre-export Track Review toggle */}
+                <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-neutral-800 dark:text-neutral-100">
+                      書き出し前に検出対象を目視確認する
+                    </div>
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      誤検出した背景や物体を一括除外してから書き出せます
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.reviewTracksBeforeExport ?? true}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      onChangeSettings((prev) => ({
+                        ...prev,
+                        reviewTracksBeforeExport: checked,
+                      }));
+                    }}
+                    className="h-5 w-5 rounded border-neutral-300 text-blue-600 focus:ring-blue-600"
+                  />
+                </label>
+
+                {/* False-positive confirmation gate strength */}
+                <div>
+                  <span className="mb-1 block font-medium text-neutral-800 dark:text-neutral-100">
+                    誤検出の除外強度（最小検出回数）
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { hits: 1, meanConf: 0.0, label: '1回（漏れ優先）' },
+                        { hits: 3, meanConf: 0.4, label: '3回（標準）' },
+                        { hits: 5, meanConf: 0.5, label: '5回（誤検出抑制）' },
+                      ] as const
+                    ).map((opt) => {
+                      const currentHits =
+                        settings.minTrackHits ?? TRACKING_CONFIG.DEFAULT_MIN_TRACK_HITS;
+                      const isSelected = currentHits === opt.hits;
+                      return (
+                        <button
+                          key={opt.hits}
+                          type="button"
+                          onClick={() =>
+                            onChangeSettings((prev) => ({
+                              ...prev,
+                              minTrackHits: opt.hits,
+                              minTrackMeanConf: opt.meanConf,
+                            }))
+                          }
+                          className={`min-h-[40px] rounded-lg border px-1.5 text-[11px] font-medium ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950 dark:text-blue-200'
+                              : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Sports tiling */}
                 <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2">
                   <div>
